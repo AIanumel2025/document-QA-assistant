@@ -22,9 +22,27 @@ Verification on 30 September 2026: the original cloud proxy blocked installation
 
 Post-review changes tighten schema/type checks, handle refusals and incomplete responses, preserve JSON operational errors, expose safe provider codes and per-case diagnostics, and load `.env` in live acceptance. The user verified review-fix commit `3990573` locally on macOS/Python 3.12.14 on 30 September 2026: **44 default tests passed, 2 skipped**; the live Phase 2 test passed (**1 passed, 45 deselected**, 19.04 seconds), confirming all five acceptance cases. Phase 2 is PASS for this defined synthetic scope; reliability on arbitrary research collections remains to be evaluated.
 
-## Phase 3 — conversation history and unresolved questions
+## Phase 3 — conversation history and unresolved questions — PASS (deterministic scope)
 
-Add scoped conversation state, follow-up resolution, Slack delivery, and durable handling of unresolved questions.
+Implemented:
+
+- Environment-configured SQLite storage for explicit conversation scopes, ordered original/resolved questions, validated results/citations, abstention reasons, and UTC timestamps.
+- Injectable reference resolution with strictly validated structured live-model output, an untrusted-history boundary, and a machine-readable clarification outcome rather than ambiguous guessing.
+- Re-entry of every resolved question through approved-document retrieval and the complete Phase 2 citation/support policy; stored answers never serve as factual evidence.
+- Durable unresolved records and append-only attempt history. Evidence abstentions open/reuse records, repeat abstentions stay open, supported retries resolve them, and operational failures preserve prior state.
+- Stateless and conversation-aware `ask`, history and unresolved list/retry CLI commands, JSON/readable output, documented exit codes, and reliable SQLite/Qdrant cleanup.
+- An injectable delivery protocol and previewable Slack-shaped answer/unresolved payload, without credentials or network delivery.
+- Deterministic persistence/isolation/follow-up/clarification/trust/retry/CLI tests and an opt-in paid synthetic-PDF Phase 3 acceptance test.
+
+The conversation ID is a caller-selected scope and is not authentication or multi-user access control. Live Slack delivery and authenticated isolation remain deferred. The Phase 3 live test must be reported separately from the deterministic suite.
+
+### Phase 3 review verification — PASS
+
+On 30 September 2026, the user verified `0349843` locally on macOS/Python 3.12.14: **52 default tests passed, 3 skipped**, and the original live Phase 3 test passed (**1 passed, 54 deselected**). Its displayed output showed the expected recovery outcome, participant follow-up with PDF-page citations, and an open unresolved mortality question.
+
+Review fixes record resolver provider/schema failures as error turns without creating unresolved research items, report SQLite failures as clean CLI errors (including JSON), and close connections if schema initialization fails. The strengthened live test checks expected facts, physical page citations, conversation persistence after reopen, scope isolation, and the unresolved record/attempt.
+
+The review environment ran the revised default suite with installed dependencies: **55 passed, 3 skipped**. Compilation also passed. The user subsequently verified review-fix commit `404f8f1` locally on macOS/Python 3.12.14 on 30 September 2026: **55 default tests passed, 3 skipped** in 4.20 seconds; the strengthened live Phase 3 test passed (**1 passed, 57 deselected**) in 22.66 seconds. Live assertions confirmed expected facts, physical-page citations, follow-up resolution, durable conversation state after reopen, scope isolation, and the persisted open unresolved record and initial attempt. Phase 3 is **PASS for this defined synthetic acceptance scope**. Model-based resolution/support remain fallible; authenticated isolation and live Slack transport remain deferred.
 
 ## Phase 4 — API, approved Drive folder, and chosen interface
 
@@ -36,3 +54,4 @@ Package and deploy selected components, add observability/backups, run stakehold
 
 
 Review-fix verification (30 September 2026, Python 3.12 in the review environment): `python -m pytest -q` — **44 passed, 2 skipped**, using installed pinned dependencies and no SDK stub. The two opt-in tests were not run in the review environment; revised-branch live acceptance was subsequently completed successfully on the user's Mac. `python -m compileall -q src tests` also passed.
+
