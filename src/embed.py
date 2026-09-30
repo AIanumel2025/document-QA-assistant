@@ -61,14 +61,21 @@ def chunk_page(page: PageRecord, tokenizer, chunk_size: int, overlap: int) -> li
     start = 0
     position = 0
     while start < len(body_ids):
-        token_slice = body_ids[start:start + body_budget]
-        body = tokenizer.decode(token_slice, skip_special_tokens=True).strip()
+        end = min(start + body_budget, len(body_ids))
+        # Decoding a token slice need not round-trip to the same token count.
+        # Validate the complete input and shrink without truncating evidence.
+        while True:
+            body = tokenizer.decode(body_ids[start:end], skip_special_tokens=True).strip()
+            embedding_input = prefix + body
+            actual = tokenizer.encode(embedding_input, add_special_tokens=True, truncation=False)
+            if len(actual) <= chunk_size:
+                break
+            if end - start == 1:
+                raise ValueError("a single decoded body token exceeds the embedding budget")
+            end -= min(end - start - 1, max(1, len(actual) - chunk_size))
         if not body:
-            break
-        embedding_input = prefix + body
-        actual = tokenizer.encode(embedding_input, add_special_tokens=True, truncation=False)
-        if len(actual) > chunk_size:
-            raise RuntimeError("tokenizer produced an over-budget embedding input")
+            start = end
+            continue
         payload = {
             "text": body,
             "source_file": page.source_file,
@@ -79,8 +86,9 @@ def chunk_page(page: PageRecord, tokenizer, chunk_size: int, overlap: int) -> li
             "chunk_position": position,
         }
         chunks.append(DocumentChunk(make_point_id(page, position), body, embedding_input, payload))
-        if start + body_budget >= len(body_ids):
+        if end >= len(body_ids):
             break
-        start += body_budget - overlap
+        # A shrunken window may be smaller than overlap: always move forward.
+        start += max(1, end - start - overlap)
         position += 1
     return chunks
