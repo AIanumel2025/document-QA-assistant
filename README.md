@@ -1,6 +1,109 @@
-# Document QA Assistant — Phase 4
+# Document QA Assistant — Phase 5 (local pilot acceptance PASS)
 
 This project indexes approved PDFs in persistent Qdrant storage and answers questions **only** through retrieved document evidence. Phase 4 adds a bearer-authenticated single-owner API, ingestion from exactly one server-approved Google Drive folder, and a compact browser interface. It does not browse or fall back to external knowledge. This is not authenticated multi-user isolation.
+
+
+## Phase 5 local Docker deployment (local pilot acceptance PASS)
+
+This is a **local, single-owner** package, not a public deployment. Local build/start, recreation persistence, backup/restore, and real answer/abstention checks have now been exercised on the user's Mac, as recorded below. Earlier environment-only NOT RUN results remain historical evidence. It does not add TLS, hosting, multi-user authorization, or a new model provider.
+
+### Configure and start
+
+Docker Compose reads secrets at runtime from the untracked `.env`; secrets are not build arguments or image layers. The service-account credential is a read-only bind mount. Put approved local PDFs under `runtime/approved` (read-only in the container), and do not commit anything under `runtime`.
+
+```bash
+if [ ! -f .env ]; then cp .env.example .env; fi
+mkdir -p runtime/{qdrant,sqlite,drive,approved,model-cache,credentials} backups
+chmod 700 runtime runtime/credentials backups
+# Linux bind mounts must be writable by the fixed, unprivileged container UID:
+# Linux only (Docker Desktop on macOS normally handles bind-mount ownership):
+sudo chown -R 10001:10001 runtime/{qdrant,sqlite,drive,model-cache}
+# Set OPENAI_API_KEY, API_BEARER_TOKEN, GOOGLE_DRIVE_FOLDER_ID in .env.
+# Set this host path in .env if the default below is not used:
+# Edit the existing .env once; do not append duplicate settings.
+# GOOGLE_SERVICE_ACCOUNT_HOST_FILE=/absolute/path/to/your/existing/key.json
+docker compose config --quiet
+docker compose build
+docker compose up -d --wait
+curl --fail http://127.0.0.1:8000/health
+```
+
+Compose publishes only `127.0.0.1:8000`, runs Python 3.12 as a non-root user, starts exactly one Uvicorn worker, and persists Qdrant, SQLite, Drive PDFs/metadata, approved PDFs, and the Hugging Face model cache in bind-mounted `runtime/` directories. `/health` indicates that application startup opened its storage; it does not call paid or external services. Application ingestion logs contain only counts and no questions, document content, bearer values, provider messages, or credentials; Uvicorn access logging is disabled.
+
+```bash
+# Logs, shutdown, restart, and normal startup
+docker compose logs --tail=100 document-qa
+docker compose stop
+docker compose start
+docker compose restart document-qa
+docker compose down                 # retains bind-mounted state
+docker compose up -d --wait
+```
+
+**Exclusive ownership:** while the API container is running, never run the CLI—or another API/container—against its Qdrant path, SQLite file, Drive directory, or metadata. Stop the service before maintenance, backup, restore, or host-side CLI access.
+
+### Consistent backup and restore (required downtime)
+
+All four authoritative state groups must be captured together: SQLite, Qdrant (including its index manifest), Drive PDFs plus `.drive-sources.json`, and approved local PDFs/metadata. Model cache is reproducible and excluded.
+
+```bash
+# Backup: downtime starts before archive creation.
+docker compose stop
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+tar --create --gzip --file "backups/document-qa-$stamp.tgz" \
+  runtime/sqlite runtime/qdrant runtime/drive runtime/approved
+docker compose start
+tar --list --file "backups/document-qa-$stamp.tgz"
+
+# Restore: choose BACKUP explicitly; existing state is retained for rollback.
+export BACKUP=backups/document-qa-YYYYMMDDTHHMMSSZ.tgz
+docker compose stop
+mv runtime "backups/runtime-before-restore-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -m 700 runtime
+tar --extract --gzip --file "$BACKUP"
+mkdir -p runtime/model-cache runtime/credentials
+chmod 700 runtime/credentials
+# Linux only: restore writable-directory ownership before starting.
+# sudo chown -R 10001:10001 runtime/{qdrant,sqlite,drive,model-cache}
+# Restore/re-point the credential separately; it is intentionally not in backups.
+docker compose up -d --wait
+curl --fail http://127.0.0.1:8000/health
+```
+
+For an upgrade, take the consistent backup above, fetch/checkout the intended revision, run `docker compose build --pull`, then `docker compose up -d --wait`. Verify health and acceptance before deleting the previous image or `the saved pre-restore directory`. To roll back, stop, checkout the prior revision, restore the matching whole-state archive, rebuild, and start. Never combine storage directories from different backup timestamps.
+
+### Replacement recovery guarantees
+
+Drive replacements are downloaded and PDF-validated in a temporary file, then parsed and embedded before any live state changes. The index retains the prior points with vectors while the new version is written. Failure during embedding, index upsert, obsolete-version cleanup, PDF publication, or manifest publication triggers removal of the candidate version and restoration of the old points; the prior PDF and source metadata remain active. API locking prevents readers from observing intermediate steps. Download failures never touch live state. Thus a handled failure returns the last usable PDF, metadata, and searchable version rather than intentionally publishing mixed versions.
+
+Limits remain: local Qdrant has no cross-filesystem transaction. A process/host crash at an exact commit boundary, disk exhaustion during rollback, or a second Qdrant failure during rollback can require restoring the consistent backup; the ingestion result includes `code: recovery_required` and instructs the owner to stop ingestion and restore a consistent backup. Ingestion stops without rewriting the manifest after this outcome. A failure to remove a rollback file after successful publication is logged as deferred housekeeping and does not undo the committed index. This design assumes one healthy local filesystem, one process, and operator-enforced exclusive storage ownership. Missing remote files continue to be reported and retained rather than automatically deleted.
+
+### Verification and explicit opt-in acceptance
+
+```bash
+# Deterministic regression and packaging checks
+PYTHONPATH=. python -m pytest -q
+python -m compileall -q src tests
+
+docker compose config --quiet
+docker compose build
+docker compose up -d --wait
+curl --fail http://127.0.0.1:8000/health
+docker compose restart document-qa && curl --retry 20 --retry-all-errors --retry-delay 2 --fail http://127.0.0.1:8000/health
+# Recreate (not merely restart), then confirm conversations/search remain available:
+docker compose down && docker compose up -d --wait
+
+# Authenticated API + real model; paid and explicit opt-in.
+RUN_LIVE_API_TEST=1 LIVE_API_QUESTION="A question answerable by your approved PDFs" PYTHONPATH=. python -m pytest -q -m live_api
+# Approved-folder Drive access; real credential and explicit opt-in.
+RUN_LIVE_DRIVE_TEST=1 PYTHONPATH=. python -m pytest -q -m live_drive
+# Supported answer must be manually checked for physical-page citations.
+curl -fsS -H "Authorization: Bearer $API_BEARER_TOKEN" -H 'Content-Type: application/json'  -d '{"question":"A question supported by the approved PDFs"}' http://127.0.0.1:8000/api/questions
+# Unsupported question must return abstained, not invented prose.
+curl -fsS -H "Authorization: Bearer $API_BEARER_TOKEN" -H 'Content-Type: application/json'  -d '{"question":"A deliberately unsupported claim"}' http://127.0.0.1:8000/api/questions
+```
+
+A skipped opt-in test is **NOT RUN**, never PASS. Record the exact revision, platform, command, result, citation/page inspection, abstention result, container recreation result, and backup/restore result before changing Phase 5 from PARTIAL.
 
 ## Setup and configuration
 
@@ -45,7 +148,7 @@ python -m uvicorn src.api:app --host 127.0.0.1 --port 8000 --workers 1
 # Then browse to http://127.0.0.1:8000/
 ```
 
-Use **one worker**. The API owns one local Qdrant client and serializes index/retrieval/SQLite work. Do not run CLI commands against the same `QDRANT_PATH` while the API runs. Shutdown closes SQLite and Qdrant. Public binding, TLS, deployment, backups, and observability remain Phase 5.
+Use **one worker**. The API owns one local Qdrant client and serializes index/retrieval/SQLite work. Do not run CLI commands against the same `QDRANT_PATH` while the API runs. Shutdown closes SQLite and Qdrant. Public binding and TLS remain out of scope; Phase 5 local operations are documented above.
 
 ```bash
 curl http://127.0.0.1:8000/health
@@ -57,7 +160,7 @@ curl -X POST -H "Authorization: Bearer $API_BEARER_TOKEN" http://127.0.0.1:8000/
 
 Protected endpoints consistently return 401 for missing/invalid bearer credentials. `POST /api/questions` returns HTTP 200 with `answered`, `abstained`, `clarification_required`, or operational `error`; malformed/bounded requests return 422. Missing unresolved records return 404 and unavailable Drive operations return 503. `/health` exposes only status and `/` contains no document data. Callers never submit an owner, folder ID, Drive ID, or local path as authorization or ingestion scope.
 
-Drive downloads use stable ID-derived local names, temporary files, a byte limit, validation, and atomic replacement. The manifest maps Drive ID to display name, so rename keeps the same source identity and chunk IDs remain deterministic. Failed downloads preserve the prior file. Indexing failures before upsert preserve prior indexed evidence; file/manifest/index replacement is not transactional (see verification limitations below). Pagination and per-file failures are reported. Files no longer listed are reported but **not deleted** from disk/index; this stale-source behavior requires owner review.
+Drive downloads use stable ID-derived local names, temporary files, a byte limit, validation, and atomic replacement. The manifest maps Drive ID to display name, so rename keeps the same source identity and chunk IDs remain deterministic. Failed downloads preserve the prior file. The Phase 5 coordinated replacement path restores the prior PDF, manifest metadata, and index points after handled failures (see recovery guarantees and limits above). Pagination and per-file failures are reported. Files no longer listed are reported but **not deleted** from disk/index; this stale-source behavior requires owner review.
 
 ## Commands
 
@@ -115,7 +218,7 @@ Phase 2 status: **PASS** for the defined synthetic acceptance scope. The user ve
 
 ## Scope and limitations
 
-PDF text-layer extraction is supported; image-only pages are reported for later OCR. Local Qdrant and SQLite usage assume one application process at a time. Resolver and support-model decisions remain fallible. There is no authenticated multi-user isolation, recursive Drive sync, native Google conversion, automatic remote deletion, live Slack transport, n8n, OCR, deployment, or external browsing. See `docs/phase-plan.md`.
+PDF text-layer extraction is supported; image-only pages are reported for later OCR. Local Qdrant and SQLite usage assume one application process at a time. Resolver and support-model decisions remain fallible. There is no authenticated multi-user isolation, recursive Drive sync, native Google conversion, automatic remote deletion, live Slack transport, n8n, OCR, public deployment, or external browsing. See `docs/phase-plan.md`.
 
 
 Review-fix verification (30 September 2026, Python 3.12 in the review environment): `python -m pytest -q` — **44 passed, 2 skipped**, using installed pinned dependencies and no SDK stub. The two opt-in tests were not run in the review environment; revised-branch live acceptance was subsequently completed successfully on the user's Mac. `python -m compileall -q src tests` also passed.
@@ -140,4 +243,22 @@ These results establish **PASS for the exercised single-owner API/Drive/browser 
 
 The chunk fix validates complete decoded embedding inputs, shrinks windows to fit, and ensures overlap cannot prevent progress. Ten focused ingestion/chunk/index tests and compilation passed in the review environment. The available reconstructed regression suite reported 62 passed, 6 skipped; this is not a complete dependency-enabled Phase 4 verification.
 
-Replacement operations are not transactional across downloaded files, the Drive manifest, and Qdrant. A successfully downloaded replacement can replace the local PDF before indexing succeeds; failures before upsert retain old indexed evidence, but failures during upsert/old-version cleanup can leave mixed versions. This pilot limitation must be addressed before relying on robust update recovery in production. Public deployment remains Phase 5.
+The earlier Phase 4 replacement limitation is addressed by the Phase 5 coordinated rollback path described above. Cross-filesystem crash consistency and rollback failure remain documented limits; public deployment is out of scope.
+
+### Phase 5 review fixes — acceptance still PARTIAL
+
+Review fixes preserve existing `.env` settings, use portable Docker build directory creation, document restore ownership, preserve sanitized `recovery_required` outcomes, and prevent post-publication housekeeping failures from rolling back only the index. Tests cover PDF/manifest publication failures, post-commit cleanup failure, and failed filesystem/index rollback. In the review environment, focused Drive/recovery tests passed (13 passed), the available regression suite passed (71 passed, 6 skipped), and compilation passed. FastAPI was unavailable in that environment, so its module and opt-in integrations were skipped. Docker build/start, real API/Drive acceptance, recreation persistence, and backup/restore remain NOT RUN for Phase 5. These results do not constitute complete dependency-enabled or Docker acceptance.
+
+### Local Phase 5 acceptance — PASS for the exercised single-owner scope
+
+On 30 September 2026, the user verified review-fix revision `8e9fa0b` on an Apple Silicon Mac (macOS 26.6.2, Python 3.12.14, Docker Engine 29.6.1, Compose 5.3.0).
+
+- Default regression: **74 passed, 5 opt-in skips**, 5.28 seconds; working tree clean.
+- `docker compose config --quiet` succeeded; image build completed successfully in approximately 433 seconds.
+- Compose startup reached healthy and `/health` returned `{"status":"ok","storage":"ready"}`.
+- The container ingested the genuine approved Drive research PDF. Browser checks returned the user-verified 10%–20% GDP fact with physical PDF page 1 citation and abstained on the unsupported Ghana road-material question.
+- After container removal/recreation, the user confirmed retained conversation history, the unresolved question, and a fresh cited answer without re-ingestion.
+- With the service stopped, a whole-state archive of SQLite, Qdrant, Drive PDFs/metadata, and approved PDFs was created and its archive listing checked. Restore moved current state into a retained fallback directory and extracted the archive; the restored container reached healthy. The user reported the restore successful. Archive listing checks alone do not prove recoverability; the subsequent restore/start and API answer provide additional evidence.
+- The authenticated live API test against the restored Docker service passed: **1 passed, 78 deselected**, 8.10 seconds.
+
+This completes the exercised **local Docker pilot acceptance**, not public hosting or production readiness. Multi-PDF live acceptance was explicitly deferred by the user. The five default-suite skips are NOT RUN in this run, not additional passes. The standalone live Drive marker was not rerun for Phase 5; actual container Drive ingestion was exercised through the browser. Recovery behavior was verified with deterministic failure injection, not a live disk failure or crash. Cross-filesystem crash consistency and failed rollback still require operator recovery. The archive and fallback contain private document/conversation data and stay outside Git. Credentials remain separate from data backups.

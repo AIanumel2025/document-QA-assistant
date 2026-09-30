@@ -9,6 +9,7 @@ import hmac
 from pathlib import Path
 from typing import Any, Callable
 import uuid
+import logging
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -23,6 +24,8 @@ from .pipeline import AnswerPipeline
 from .resolve import OpenAIFollowUpResolver
 from .retrieve import PolicyRetriever
 from .schemas import AnswerResult, ResultStatus
+
+logger = logging.getLogger("document_qa.api")
 
 
 class AskRequest(BaseModel):
@@ -108,7 +111,7 @@ def create_app(settings: Settings | None = None, runtime_factory: Callable[[Sett
 
     @app.get("/health")
     async def health() -> dict[str, str]:
-        return {"status": "ok"}
+        return {"status": "ok", "storage": "ready"}
 
     @app.post("/api/questions", dependencies=[Depends(authenticate)])
     async def ask(body: AskRequest, rt: Runtime = Depends(runtime)) -> dict[str, Any]:
@@ -168,11 +171,9 @@ def create_app(settings: Settings | None = None, runtime_factory: Callable[[Sett
                     ingestor = DriveIngestor(GoogleDriveAdapter(configured.drive_credentials_file),
                                              configured.drive_folder_id, configured.drive_ingestion_dir,
                                              configured.drive_max_file_bytes)
-                report = ingestor.sync()
-                indexed = rt.retriever.index.index_directory(configured.drive_ingestion_dir)
-                report.indexed, report.points_written = indexed.files_indexed, indexed.points_written
-                report.failures.extend({"file": Path(f["file"]).name, "error": f["error"]}
-                                       for f in indexed.failures)
+                report = ingestor.sync(rt.retriever.index)
+                logger.info("drive_ingestion_complete listed=%d downloaded=%d indexed=%d failures=%d",
+                            report.listed, report.downloaded, report.indexed, len(report.failures))
             return report.to_dict()
         except (OSError, RuntimeError, ValueError) as exc:
             raise HTTPException(503, f"Drive ingestion failed: {type(exc).__name__}") from None

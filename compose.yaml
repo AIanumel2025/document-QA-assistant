@@ -1,0 +1,22 @@
+services:
+  document-qa:
+    build: .
+    env_file: .env
+    environment:
+      APPROVED_SOURCE_DIR: /var/lib/document-qa/approved
+      QDRANT_PATH: /var/lib/document-qa/qdrant
+      CONVERSATION_DB_PATH: /var/lib/document-qa/sqlite/conversations.sqlite3
+      DRIVE_INGESTION_DIR: /var/lib/document-qa/drive
+      GOOGLE_SERVICE_ACCOUNT_FILE: /run/secrets/google-service-account.json
+      HF_HOME: /var/lib/document-qa/model-cache
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./runtime/qdrant:/var/lib/document-qa/qdrant
+      - ./runtime/sqlite:/var/lib/document-qa/sqlite
+      - ./runtime/drive:/var/lib/document-qa/drive
+      - ./runtime/approved:/var/lib/document-qa/approved:ro
+      - ./runtime/model-cache:/var/lib/document-qa/model-cache
+      - ${GOOGLE_SERVICE_ACCOUNT_HOST_FILE:-./runtime/credentials/google-service-account.json}:/run/secrets/google-service-account.json:ro
+    restart: unless-stopped
+    init: true

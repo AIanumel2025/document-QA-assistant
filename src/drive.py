@@ -5,15 +5,20 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 import io
 import json
+import logging
 import os
 from pathlib import Path
 import re
 import tempfile
-from typing import Protocol
+from typing import Protocol, TYPE_CHECKING
 
 from .ingest import parse_pdf
+from .recovery import RecoveryRequiredError
+if TYPE_CHECKING:
+    from .index import PersistentIndex
 
 PDF_MIME = "application/pdf"
+logger = logging.getLogger("document_qa.drive")
 
 
 @dataclass(frozen=True)
@@ -108,7 +113,7 @@ class DriveIngestor:
         except (FileNotFoundError, ValueError):
             return {}
 
-    def sync(self) -> DriveIngestionReport:
+    def sync(self, index: "PersistentIndex | None" = None) -> DriveIngestionReport:
         self.directory.mkdir(parents=True, exist_ok=True)
         report, files, token = DriveIngestionReport(), [], None
         while True:
@@ -118,7 +123,7 @@ class DriveIngestor:
                 break
         report.listed = len(files)
         old = self._load_manifest()
-        current: dict[str, dict[str, str]] = {}
+        current: dict[str, dict[str, str]] = dict(old)
         seen_ids: set[str] = set()
         for item in files:
             seen_ids.add(item.id)
@@ -147,26 +152,77 @@ class DriveIngestor:
                     temp.flush(); os.fsync(temp.fileno())
                 if count > self.max_bytes:
                     raise ValueError("download exceeds configured size limit")
-                # Validate before replacement, using the final metadata for stable identity/provenance.
-                validation = parse_pdf(temp_path, self.directory)
+                validation = parse_pdf(temp_path, self.directory, metadata)
                 if not validation.succeeded:
                     raise ValueError(validation.error or "invalid PDF")
-                os.replace(temp_path, destination)
+                def publish() -> None:
+                    backup = destination.with_suffix(".pdf.rollback")
+                    if destination.exists():
+                        os.replace(destination, backup)
+                    try:
+                        os.replace(temp_path, destination)
+                        current[local_name] = metadata
+                        self._write_manifest(current)
+                    except Exception:
+                        try:
+                            if destination.exists():
+                                destination.unlink()
+                            if backup.exists():
+                                os.replace(backup, destination)
+                            if prior:
+                                current[local_name] = prior
+                            else:
+                                current.pop(local_name, None)
+                            self._write_manifest(current)
+                        except Exception as rollback_error:
+                            raise RecoveryRequiredError(
+                                "filesystem rollback failed; restore a consistent backup"
+                            ) from rollback_error
+                        raise
+                    # Publication is committed. Housekeeping must not roll back only
+                    # the index after the new PDF and metadata have become active.
+                    try:
+                        backup.unlink(missing_ok=True)
+                    except OSError:
+                        logger.warning("replacement committed; rollback-file cleanup deferred")
+                if index is None:
+                    publish()
+                else:
+                    report.points_written += index.replace_document(temp_path, self.directory, metadata, publish)
+                    report.indexed += 1
                 report.downloaded += 1
+            except RecoveryRequiredError:
+                report.failures.append({
+                    "file": item.name,
+                    "code": "recovery_required",
+                    "error": "replacement rollback failed; stop ingestion and restore a consistent backup",
+                })
+                # Do not continue or rewrite metadata after failed recovery.
+                return report
             except Exception as exc:
-                report.failures.append({"file": item.name, "error": f"download failed: {type(exc).__name__}"})
+                report.failures.append({"file": item.name, "error": f"ingestion failed: {type(exc).__name__}"})
                 if prior:
                     current[local_name] = prior
+                else:
+                    current.pop(local_name, None)
             finally:
                 if temp_path and temp_path.exists():
-                    temp_path.unlink()
+                    try:
+                        temp_path.unlink()
+                    except OSError:
+                        logger.warning("temporary-download cleanup deferred")
         for local_name, metadata in old.items():
             identity = metadata.get("source_identity", "")
             if identity.startswith("drive:") and identity[6:] not in seen_ids:
                 report.removed_or_inaccessible.append({"file": metadata.get("source_file", local_name),
                                                        "reason": "not returned by approved folder listing; retained in index"})
                 current.setdefault(local_name, metadata)
+        self._write_manifest(current)
+        return report
+
+    def _write_manifest(self, current: dict[str, dict[str, str]]) -> None:
         temporary = self.manifest_path.with_suffix(".tmp")
         temporary.write_text(json.dumps(current, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        with temporary.open("r+") as stream:
+            os.fsync(stream.fileno())
         os.replace(temporary, self.manifest_path)
-        return report

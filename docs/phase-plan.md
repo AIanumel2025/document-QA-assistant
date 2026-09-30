@@ -58,7 +58,7 @@ These results establish **PASS for the exercised single-owner API/Drive/browser 
 
 The chunk fix validates complete decoded embedding inputs, shrinks windows to fit, and ensures overlap cannot prevent progress. Ten focused ingestion/chunk/index tests and compilation passed in the review environment. The available reconstructed regression suite reported 62 passed, 6 skipped; this is not a complete dependency-enabled Phase 4 verification.
 
-Replacement operations are not transactional across downloaded files, the Drive manifest, and Qdrant. A successfully downloaded replacement can replace the local PDF before indexing succeeds; failures before upsert retain old indexed evidence, but failures during upsert/old-version cleanup can leave mixed versions. This pilot limitation must be addressed before relying on robust update recovery in production. Public deployment remains Phase 5.
+Replacement operations are not transactional across downloaded files, the Drive manifest, and Qdrant. A successfully downloaded replacement can replace the local PDF before indexing succeeds; failures before upsert retain old indexed evidence, but failures during upsert/old-version cleanup can leave mixed versions. This pilot limitation must be addressed before relying on robust update recovery in production. Public deployment remains Phase 5. This paragraph records the Phase 4 state; Phase 5 below addresses handled failures.
 
 ## Phase 5 — deployment, acceptance, and handover
 
@@ -67,3 +67,25 @@ Package and deploy selected components, add observability/backups, run stakehold
 
 Review-fix verification (30 September 2026, Python 3.12 in the review environment): `python -m pytest -q` — **44 passed, 2 skipped**, using installed pinned dependencies and no SDK stub. The two opt-in tests were not run in the review environment; revised-branch live acceptance was subsequently completed successfully on the user's Mac. `python -m compileall -q src tests` also passed.
 
+
+### Phase 5 implementation status — PARTIAL (30 September 2026)
+
+Local packaging is implemented: Python 3.12, a non-root single-worker Uvicorn container, loopback-only Compose publication, runtime-only secrets, a read-only service-account mount, and persistent bind mounts for Qdrant, SQLite, Drive downloads/metadata, approved PDFs, and the embedding cache. Health checking, sanitized count-only ingestion logs, exclusive-storage ownership rules, and downtime-based whole-state backup/restore, upgrade, and rollback procedures are documented in the README.
+
+Drive replacement is now coordinated with indexing. A candidate is downloaded and validated in staging; parsing/embedding finishes before mutation; prior Qdrant points and vectors remain available for rollback; and failures in upsert, obsolete-version cleanup, PDF/manifest publication restore the previous PDF, metadata, and searchable version. Failure-injection tests exercise embedding, post-write upsert, and cleanup failures. A crash at a cross-filesystem commit boundary, storage failure during rollback, or a second Qdrant error during rollback still requires restore from a consistent backup. This remains a one-process local design; missing Drive sources are retained.
+
+Verification in this environment: `PYTHONPATH=. python -m pytest -q` passed (66 passed, 6 opt-in skips), `python -m compileall -q src tests` passed, and `git diff --check` passed. Docker and Docker Compose are unavailable, so Compose static validation, image build/start, restart/recreation persistence, and backup/restore are **NOT RUN**. Real authenticated API/Drive/model acceptance is also **NOT RUN** because it was not explicitly enabled or configured. Consequently Phase 5 remains **PARTIAL**. Local packaging completion is not public deployment: no hosting, public endpoint, TLS termination, multi-user support, or provider change is included.
+
+### Local Phase 5 acceptance — PASS for the exercised single-owner scope
+
+On 30 September 2026, the user verified review-fix revision `8e9fa0b` on an Apple Silicon Mac (macOS 26.6.2, Python 3.12.14, Docker Engine 29.6.1, Compose 5.3.0).
+
+- Default regression: **74 passed, 5 opt-in skips**, 5.28 seconds; working tree clean.
+- `docker compose config --quiet` succeeded; image build completed successfully in approximately 433 seconds.
+- Compose startup reached healthy and `/health` returned `{"status":"ok","storage":"ready"}`.
+- The container ingested the genuine approved Drive research PDF. Browser checks returned the user-verified 10%–20% GDP fact with physical PDF page 1 citation and abstained on the unsupported Ghana road-material question.
+- After container removal/recreation, the user confirmed retained conversation history, the unresolved question, and a fresh cited answer without re-ingestion.
+- With the service stopped, a whole-state archive of SQLite, Qdrant, Drive PDFs/metadata, and approved PDFs was created and its archive listing checked. Restore moved current state into a retained fallback directory and extracted the archive; the restored container reached healthy. The user reported the restore successful. Archive listing checks alone do not prove recoverability; the subsequent restore/start and API answer provide additional evidence.
+- The authenticated live API test against the restored Docker service passed: **1 passed, 78 deselected**, 8.10 seconds.
+
+This completes the exercised **local Docker pilot acceptance**, not public hosting or production readiness. Multi-PDF live acceptance was explicitly deferred by the user. The five default-suite skips are NOT RUN in this run, not additional passes. The standalone live Drive marker was not rerun for Phase 5; actual container Drive ingestion was exercised through the browser. Recovery behavior was verified with deterministic failure injection, not a live disk failure or crash. Cross-filesystem crash consistency and failed rollback still require operator recovery. The archive and fallback contain private document/conversation data and stay outside Git. Credentials remain separate from data backups.
