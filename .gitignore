@@ -10,3 +10,6 @@ data/chunks/
 data/qdrant/
 data/*.sqlite3
 *.log
+
+# Downloaded approved Drive PDFs and source metadata are local runtime data.
+data/drive/
