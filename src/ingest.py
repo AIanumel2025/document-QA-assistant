@@ -1,78 +1,94 @@
-import json
-import logging
-import re
+"""PDF extraction with explicit provenance and diagnostics."""
+
+from dataclasses import dataclass, field
+import hashlib
 from pathlib import Path
-from typing import Any, Dict, List
+import re
+from typing import Any
 
-import fitz  # PyMuPDF
+import fitz
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-log = logging.getLogger(__name__)
 
-RAW_DIR = Path("data/raw")
-PARSED_DIR = Path("data/chunks")
+@dataclass
+class PageRecord:
+    source_file: str
+    source_identity: str
+    document_version: str
+    title: str
+    page_number: int
+    raw_text: str
+
+
+@dataclass
+class IngestionResult:
+    path: Path
+    pages: list[PageRecord] = field(default_factory=list)
+    blank_pages: list[int] = field(default_factory=list)
+    ocr_needed_pages: list[int] = field(default_factory=list)
+    error: str | None = None
+
+    @property
+    def succeeded(self) -> bool:
+        return self.error is None and bool(self.pages)
+
+    def diagnostic(self) -> dict[str, Any]:
+        return {
+            "path": str(self.path),
+            "succeeded": self.succeeded,
+            "extracted_pages": len(self.pages),
+            "blank_pages": self.blank_pages,
+            "ocr_needed_pages": self.ocr_needed_pages,
+            "error": self.error,
+        }
+
 
 def clean_text(text: str) -> str:
-    """Basic text normalization to remove OCR artifacts and excessive whitespace."""
     if not text:
         return ""
-    # Fix hyphenated words broken across lines
-    text = re.sub(r'(\w+)-\n(\w+)', r'\1\2', text)
-    # Condense excessive newlines
-    text = re.sub(r'\n{3,}', '\n\n', text)
+    text = re.sub(r"(\w+)-\n(\w+)", r"\1\2", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
 
-def parse_pdf(pdf_path: Path) -> List[Dict[str, Any]]:
-    """Extracts text page-by-page from a PDF, capturing metadata for provenance."""
-    log.info(f"Parsing {pdf_path.name}...")
-    doc = fitz.open(pdf_path)
-    meta = doc.metadata
-    
-    # Fallbacks for metadata if the PDF doesn't have strict properties set
-    title = meta.get("title") if meta.get("title") else pdf_path.stem
-    issuing_body = meta.get("author") if meta.get("author") else "Unknown"
 
-    pages_data = []
-    for page_num, page in enumerate(doc):
-        text = clean_text(page.get_text("text"))
-        if not text or len(text) < 50:  # Skip blank pages or pages with just page numbers
-            continue
+def source_identity(pdf_path: Path, approved_dir: Path) -> str:
+    """Return the normalized relative path, refusing paths outside the approved root."""
+    root = approved_dir.resolve()
+    relative = pdf_path.resolve().relative_to(root)
+    return relative.as_posix()
 
-        pages_data.append({
-            "source_file": pdf_path.name,
-            "title": title,
-            "issuing_body": issuing_body,
-            "page_number": page_num + 1,
-            "raw_text": text
-        })
 
-    doc.close()
-    return pages_data
+def parse_pdf(pdf_path: Path, approved_dir: Path) -> IngestionResult:
+    result = IngestionResult(path=pdf_path)
+    try:
+        identity = source_identity(pdf_path, approved_dir)
+        version = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+        with fitz.open(pdf_path) as document:
+            metadata = document.metadata or {}
+            title = metadata.get("title") or pdf_path.stem
+            for index, page in enumerate(document):
+                page_number = index + 1
+                text = clean_text(page.get_text("text"))
+                if text:
+                    result.pages.append(PageRecord(
+                        source_file=pdf_path.name,
+                        source_identity=identity,
+                        document_version=version,
+                        title=title,
+                        page_number=page_number,
+                        raw_text=text,
+                    ))
+                elif page.get_images(full=True):
+                    result.ocr_needed_pages.append(page_number)
+                else:
+                    result.blank_pages.append(page_number)
+        if not result.pages:
+            detail = "OCR required" if result.ocr_needed_pages else "all pages are blank"
+            result.error = f"no extractable text ({detail})"
+    except Exception as exc:
+        result.error = f"PDF parsing failed: {exc}"
+    return result
 
-def main():
-    RAW_DIR.mkdir(parents=True, exist_ok=True)
-    PARSED_DIR.mkdir(parents=True, exist_ok=True)
 
-    pdf_files = list(RAW_DIR.glob("*.pdf"))
-    if not pdf_files:
-        log.warning(f"No PDFs found in {RAW_DIR}. Drop some files there and run again.")
-        return
-
-    all_pages = []
-    for pdf_path in pdf_files:
-        try:
-            pages = parse_pdf(pdf_path)
-            all_pages.extend(pages)
-        except Exception as e:
-            log.error(f"Failed to parse {pdf_path.name}: {e}")
-
-    # Save to a single intermediate JSONL file for the embedder
-    output_file = PARSED_DIR / "parsed_pages.jsonl"
-    with open(output_file, "w", encoding="utf-8") as f:
-        for page in all_pages:
-            f.write(json.dumps(page, ensure_ascii=False) + "\n")
-            
-    log.info(f"Successfully extracted {len(all_pages)} pages. Saved to {output_file}")
-
-if __name__ == "__main__":
-    main()
+def discover_pdfs(approved_dir: Path) -> list[Path]:
+    approved_dir.mkdir(parents=True, exist_ok=True)
+    return sorted(path for path in approved_dir.rglob("*.pdf") if path.is_file())

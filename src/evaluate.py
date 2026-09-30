@@ -18,15 +18,13 @@ class RAGEvaluator:
         Task: Identify any claims in the Answer that are NOT supported by the Context.
         Return a score: 1.0 (fully faithful) to 0.0 (contains hallucinations).
         """
-        # Call LLM and parse score...
-        return 1.0 
+        raise NotImplementedError("Faithfulness evaluation is planned for Phase 2")
 
     def evaluate_answer_relevance(self, query: str, response: str) -> float:
         """
         Judge whether the response actually answers the query.
         """
-        # Similar logic: "Does this response directly answer the user's intent?"
-        return 1.0
+        raise NotImplementedError("Answer relevance evaluation is planned for Phase 2")
 
 def main():
     # 1. Load a 'Golden Set' of 20-30 known question/answer/source pairs

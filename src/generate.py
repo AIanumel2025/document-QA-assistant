@@ -1,4 +1,5 @@
 import openai  # you can consider choosing other llms
+from typing import Any, Dict, List
 
 SYSTEM_PROMPT = """
 You are a regulatory compliance assistant. You are provided with retrieved text chunks from institutional policy documents.
