@@ -185,3 +185,38 @@ def test_incompatible_manifest_is_clear(settings):
     incompatible = replace(settings, chunk_size=settings.chunk_size + 1)
     with pytest.raises(RuntimeError, match="incompatible"):
         PersistentIndex(incompatible, FakeEmbedder())
+
+
+class ExpandingTokenizer:
+    model_max_length = 32
+
+    def encode(self, text, add_special_tokens=True, truncation=False):
+        if text.startswith("Document:"):
+            prefix, body = text.split("\n", 1)
+            ids = [100, 101] + [0] * len(body.split())
+        else:
+            ids = [int(word) for word in text.split()]
+        return [200] + ids + [201] if add_special_tokens else ids
+
+    def decode(self, ids, skip_special_tokens=True):
+        return " ".join(f"{value} piece extra" for value in ids)
+
+    def num_special_tokens_to_add(self, pair=False):
+        return 2
+
+
+@pytest.mark.parametrize("overlap", [0, 3, 10])
+def test_retokenization_expansion_fits_without_losing_page_tokens(overlap):
+    tokenizer = ExpandingTokenizer()
+    page = PageRecord(source_file="paper.pdf", source_identity="drive:paper",
+                      document_version="b" * 64, title="Research", page_number=7,
+                      raw_text=" ".join(str(i) for i in range(40)))
+    chunks = chunk_page(page, tokenizer, 16, overlap)
+    assert len(chunks) > 1
+    assert all(len(tokenizer.encode(c.embedding_input)) <= 16 for c in chunks)
+    covered = {int(word) for c in chunks for word in c.text.split() if word.isdigit()}
+    assert covered == set(range(40))
+    assert all(c.payload["page_number"] == 7 for c in chunks)
+    assert [c.point_id for c in chunks] == [
+        c.point_id for c in chunk_page(page, tokenizer, 16, overlap)
+    ]

@@ -44,9 +44,21 @@ Review fixes record resolver provider/schema failures as error turns without cre
 
 The review environment ran the revised default suite with installed dependencies: **55 passed, 3 skipped**. Compilation also passed. The user subsequently verified review-fix commit `404f8f1` locally on macOS/Python 3.12.14 on 30 September 2026: **55 default tests passed, 3 skipped** in 4.20 seconds; the strengthened live Phase 3 test passed (**1 passed, 57 deselected**) in 22.66 seconds. Live assertions confirmed expected facts, physical-page citations, follow-up resolution, durable conversation state after reopen, scope isolation, and the persisted open unresolved record and initial attempt. Phase 3 is **PASS for this defined synthetic acceptance scope**. Model-based resolution/support remain fallible; authenticated isolation and live Slack transport remain deferred.
 
-## Phase 4 — API, approved Drive folder, and chosen interface
+## Phase 4 — API, approved Drive folder, and browser interface — PASS (exercised acceptance scope)
 
-Add an authenticated API, ingestion from one explicitly approved Drive folder, and the stakeholder-selected interface while preserving source authorization and provenance.
+Implemented a locally bound, single-worker FastAPI application with a server-configured bearer secret; bounded stateless/scoped questions; conversation, unresolved/retry, and ingestion endpoints; deterministic result shapes; and serialized ownership/cleanup of local SQLite/Qdrant resources. The Phase 2/3 answer and conversation services remain authoritative.
+
+Approved-folder ingestion uses a narrowly shared read-only service account, direct PDFs only, pagination, safe stable Drive-ID filenames and provenance, bounded temporary downloads, validation and atomic replacement, visible partial failures, rename-stable identity, idempotent chunking, and preservation/reporting rather than automatic deletion of missing sources.
+
+The browser page keeps its credential in memory, safely renders untrusted text, and provides conversations, question states and citations, unresolved retry, and approved-folder ingestion. Separate opt-in real API and Drive checks are provided; skips are not a pass. Both real checks subsequently passed locally as recorded below. Package installation was blocked by the review environment proxy, so FastAPI tests could not execute there; independent Drive and regression tests continued. Public deployment remains Phase 5.
+
+On 30 September 2026, the user completed local verification on macOS/Python 3.12.14. The authenticated live API check passed (**1 passed, 66 deselected**, 7.13 seconds). After chunk-budget fixes through `ce64bbd`, the genuine approved-folder Drive check passed (**1 passed, 69 deselected**, 9.05 seconds). Browser ingestion indexed the user's research PDF with **30 points and no failures**. The user verified a supported answer (10%–20%, physical PDF page 1) against the paper and verified abstention for an unsupported Ghana 2040 forecast.
+
+These results establish **PASS for the exercised single-owner API/Drive/browser acceptance scope**, not production or multi-user readiness. The Drive opt-in test checks listing/download in temporary storage; the browser check separately exercised indexing and answering. The API automated check preceded the chunk fix; the browser answered successfully after it. The user subsequently verified `eb02f27` on macOS/Python 3.12.14: **65 default tests passed, 5 opt-in tests skipped**, in 4.25 seconds. The skips are not additional live-test passes; API and Drive results are recorded separately above.
+
+The chunk fix validates complete decoded embedding inputs, shrinks windows to fit, and ensures overlap cannot prevent progress. Ten focused ingestion/chunk/index tests and compilation passed in the review environment. The available reconstructed regression suite reported 62 passed, 6 skipped; this is not a complete dependency-enabled Phase 4 verification.
+
+Replacement operations are not transactional across downloaded files, the Drive manifest, and Qdrant. A successfully downloaded replacement can replace the local PDF before indexing succeeds; failures before upsert retain old indexed evidence, but failures during upsert/old-version cleanup can leave mixed versions. This pilot limitation must be addressed before relying on robust update recovery in production. Public deployment remains Phase 5.
 
 ## Phase 5 — deployment, acceptance, and handover
 

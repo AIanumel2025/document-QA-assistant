@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Document QA Assistant</title>
+  <style>
+    :root{font:16px system-ui;color:#172033;background:#f3f5f8}body{max-width:920px;margin:auto;padding:1rem}
+    header,.card{background:white;border:1px solid #d9deea;border-radius:10px;padding:1rem;margin-bottom:1rem}
+    h1,h2{margin:.2rem 0 .8rem}label{display:block;font-weight:600;margin:.5rem 0}.row{display:flex;gap:.5rem;flex-wrap:wrap}
+    input,select,textarea,button{font:inherit;padding:.55rem;border:1px solid #aeb7c8;border-radius:6px}input,select,textarea{flex:1}
+    textarea{width:100%;box-sizing:border-box;min-height:85px}button{background:#173f8a;color:white;cursor:pointer}button:disabled{opacity:.55}
+    pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f8fb;padding:.75rem;border-radius:6px}.error{color:#a20f20}.muted{color:#586174}
+    .status{font-weight:700;text-transform:capitalize}.turn{border-top:1px solid #e5e8ef;padding:.7rem 0}ul{padding-left:1.2rem}
+  </style>
+</head>
+<body>
+<header><h1>Document QA Assistant</h1><p class="muted">Single-owner pilot. Your credential stays only in this page's memory.</p>
+  <label>Bearer credential</label><div class="row"><input id="token" type="password" autocomplete="off"><button id="connect">Connect</button></div>
+</header>
+<main>
+  <section class="card"><h2>Conversation</h2><div class="row"><select id="conversation"><option value="">Stateless question</option></select><button id="new">New conversation</button></div>
+    <div id="history"></div><label for="question">Question</label><textarea id="question" maxlength="4000"></textarea>
+    <button id="ask">Ask</button><p id="state" class="status" aria-live="polite"></p><pre id="answer"></pre>
+  </section>
+  <section class="card"><h2>Unresolved questions</h2><button id="refresh">Refresh</button><div id="unresolved"></div></section>
+  <section class="card"><h2>Approved Drive folder</h2><p class="muted">Ingests only the server-configured folder; this page cannot select a folder or path.</p>
+    <button id="ingest">Ingest approved folder</button><pre id="ingestion"></pre></section>
+</main>
+<script>
+(() => {
+  let credential = '';
+  const $ = id => document.getElementById(id);
+  async function api(path, options={}) {
+    const headers = {'Authorization': `Bearer ${credential}`, ...(options.body ? {'Content-Type':'application/json'} : {})};
+    const response = await fetch(path, {...options, headers});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+    return data;
+  }
+  function text(node, value) { node.textContent = value == null ? '' : String(value); }
+  function showError(node, error) { node.className='error'; text(node, error.message); }
+  async function loadConversations() {
+    const data = await api('/api/conversations'); const selected=$('conversation').value;
+    $('conversation').replaceChildren(new Option('Stateless question',''));
+    data.conversations.forEach(c => $('conversation').append(new Option(c.id,c.id)));
+    $('conversation').value=selected; await loadHistory();
+  }
+  async function loadHistory() {
+    const root=$('history'); root.replaceChildren(); const id=$('conversation').value; if(!id)return;
+    const data=await api(`/api/conversations/${encodeURIComponent(id)}`);
+    data.turns.forEach(turn => { const div=document.createElement('div'); div.className='turn';
+      const q=document.createElement('strong'); text(q, `Q: ${turn.original_question}`); const a=document.createElement('div');
+      text(a, turn.answer || turn.reason || turn.status); div.append(q,a); root.append(div); });
+  }
+  async function loadUnresolved() {
+    const root=$('unresolved'); root.replaceChildren(); const data=await api('/api/unresolved');
+    if(!data.unresolved.length){text(root,'No open unresolved questions.');return;}
+    data.unresolved.forEach(item => {const div=document.createElement('div');div.className='turn';const label=document.createElement('span');
+      text(label,item.original_question+' ');const button=document.createElement('button');text(button,'Retry');
+      button.onclick=async()=>{button.disabled=true;try{await api(`/api/unresolved/${item.id}/retry`,{method:'POST'});await loadUnresolved();await loadHistory();}catch(e){showError(root,e)}finally{button.disabled=false}};
+      div.append(label,button);root.append(div);});
+  }
+  $('connect').onclick=async()=>{credential=$('token').value;$('token').value='';try{await loadConversations();await loadUnresolved();text($('state'),'Connected');}catch(e){showError($('state'),e)}};
+  $('conversation').onchange=()=>loadHistory().catch(e=>showError($('state'),e));
+  $('new').onclick=async()=>{try{const d=await api('/api/conversations',{method:'POST'});await loadConversations();$('conversation').value=d.conversation_id;await loadHistory();}catch(e){showError($('state'),e)}};
+  $('ask').onclick=async()=>{const button=$('ask');button.disabled=true;text($('state'),'Loading…');text($('answer'),'');try{const body={question:$('question').value};if($('conversation').value)body.conversation_id=$('conversation').value;
+    const d=await api('/api/questions',{method:'POST',body:JSON.stringify(body)});$('state').className='status';text($('state'),d.status.replaceAll('_',' '));text($('answer'),d.answer||d.reason||d.error);await loadHistory();await loadUnresolved();}catch(e){showError($('state'),e)}finally{button.disabled=false}};
+  $('refresh').onclick=()=>loadUnresolved().catch(e=>showError($('unresolved'),e));
+  $('ingest').onclick=async()=>{const b=$('ingest');b.disabled=true;text($('ingestion'),'Loading…');try{const d=await api('/api/ingestion/drive',{method:'POST'});text($('ingestion'),JSON.stringify(d,null,2));}catch(e){showError($('ingestion'),e)}finally{b.disabled=false}};
+})();
+</script>
+</body></html>

@@ -74,12 +74,13 @@ class PersistentIndex:
     def close(self) -> None:
         self.client.close()
 
-    def index_directory(self) -> IndexReport:
+    def index_directory(self, source_dir: Path | None = None) -> IndexReport:
         report = IndexReport()
-        pdfs = discover_pdfs(self.settings.source_dir)
+        approved_dir = (source_dir or self.settings.source_dir).resolve()
+        pdfs = discover_pdfs(approved_dir)
         report.files_discovered = len(pdfs)
         for pdf_path in pdfs:
-            ingestion = parse_pdf(pdf_path, self.settings.source_dir)
+            ingestion = parse_pdf(pdf_path, approved_dir)
             report.diagnostics.append(ingestion.diagnostic())
             if not ingestion.succeeded:
                 report.failures.append({"file": str(pdf_path), "error": ingestion.error or "unknown error"})

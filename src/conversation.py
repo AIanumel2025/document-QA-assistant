@@ -109,14 +109,24 @@ class ConversationStore:
         self.connection.commit()
         return int(cursor.lastrowid)
 
-    def history(self, conversation_id: str) -> tuple[ConversationTurn, ...]:
+    def history(self, conversation_id: str, limit: int | None = None) -> tuple[ConversationTurn, ...]:
+        if limit is not None and limit < 1:
+            raise ValueError("history limit must be positive")
+        suffix = "" if limit is None else " LIMIT ?"
+        parameters = (conversation_id,) if limit is None else (conversation_id, limit)
         rows = self.connection.execute(
-            "SELECT * FROM turns WHERE conversation_id=? ORDER BY id", (conversation_id,)
+            "SELECT * FROM turns WHERE conversation_id=? ORDER BY id DESC" + suffix, parameters
         ).fetchall()
-        return tuple(ConversationTurn(
+        turns = tuple(ConversationTurn(
             r["id"], r["conversation_id"], r["original_question"], r["resolved_question"],
             r["status"], r["answer"], tuple(json.loads(r["citations_json"])), r["reason"], r["created_at"]
         ) for r in rows)
+        return tuple(reversed(turns))
+
+    def list_conversations(self) -> list[dict[str, Any]]:
+        return [dict(row) for row in self.connection.execute(
+            "SELECT id,created_at,updated_at FROM conversations ORDER BY updated_at DESC"
+        ).fetchall()]
 
     def record_unresolved(self, conversation_id: str, original: str, resolved: str, reason: str) -> int:
         self._ensure_conversation(conversation_id)
@@ -216,4 +226,3 @@ class ConversationService:
             self.store.add_turn(item["conversation_id"], item["original_question"],
                                 item["resolved_question"], result)
         return result
-

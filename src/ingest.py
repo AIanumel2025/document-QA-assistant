@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import hashlib
 from pathlib import Path
 import re
+import json
 from typing import Any
 
 import fitz
@@ -57,10 +58,22 @@ def source_identity(pdf_path: Path, approved_dir: Path) -> str:
     return relative.as_posix()
 
 
+def _drive_metadata(approved_dir: Path, pdf_path: Path) -> dict[str, str]:
+    manifest = approved_dir / ".drive-sources.json"
+    if not manifest.exists():
+        return {}
+    try:
+        value = json.loads(manifest.read_text(encoding="utf-8")).get(pdf_path.name, {})
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def parse_pdf(pdf_path: Path, approved_dir: Path) -> IngestionResult:
     result = IngestionResult(path=pdf_path)
     try:
-        identity = source_identity(pdf_path, approved_dir)
+        metadata_override = _drive_metadata(approved_dir, pdf_path)
+        identity = metadata_override.get("source_identity") or source_identity(pdf_path, approved_dir)
         version = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
         with fitz.open(pdf_path) as document:
             metadata = document.metadata or {}
@@ -70,7 +83,7 @@ def parse_pdf(pdf_path: Path, approved_dir: Path) -> IngestionResult:
                 text = clean_text(page.get_text("text"))
                 if text:
                     result.pages.append(PageRecord(
-                        source_file=pdf_path.name,
+                        source_file=metadata_override.get("source_file") or pdf_path.name,
                         source_identity=identity,
                         document_version=version,
                         title=title,
