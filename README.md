@@ -61,11 +61,11 @@ Verification history (30 September 2026): the original cloud implementation was 
 
 Review fixes now reject invalid field types and unknown model fields, check refusal/incomplete responses, preserve JSON errors during CLI setup, and include per-case answers, abstention reasons, and application errors in evaluation reports. Provider failures expose only the exception class, HTTP status and sanitized error code, not raw provider messages or secrets. The live test loads `.env` before checking credentials, so the command above works directly. It makes paid API calls.
 
-Phase 2 remains **PARTIAL pending verification of the revised branch**. The prior successful live result applies to `02a8bf0`; it is not evidence that these subsequent edits passed live acceptance.
+Phase 2 status: **PASS** for the defined synthetic acceptance scope. The user verified review-fix commit `3990573` locally on macOS/Python 3.12.14 on 30 September 2026: default suite **44 passed, 2 skipped**; live Phase 2 test **1 passed, 45 deselected** in 19.04 seconds. The live test passed all five acceptance cases using real BGE/Qdrant retrieval and OpenAI generation/verification. This does not establish reliability on arbitrary research documents or diagnose the earlier transient failure.
 
 ## Scope and limitations
 
 PDF text-layer extraction is supported; image-only pages are reported for later OCR. Local Qdrant assumes one process at a time. No API, UI, Drive, Slack, n8n, OCR, deployment, conversation storage, or external browsing is included. See `docs/phase-plan.md`.
 
 
-Review-fix verification (30 September 2026, Python 3.12 in the review environment): `python -m pytest -q` — **44 passed, 2 skipped**, using installed pinned dependencies and no SDK stub. The two opt-in tests were not run here; the revised branch still needs local live acceptance. `python -m compileall -q src tests` also passed.
+Review-fix verification (30 September 2026, Python 3.12 in the review environment): `python -m pytest -q` — **44 passed, 2 skipped**, using installed pinned dependencies and no SDK stub. The two opt-in tests were not run in the review environment; revised-branch live acceptance was subsequently completed successfully on the user's Mac. `python -m compileall -q src tests` also passed.
