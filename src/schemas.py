@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 from enum import Enum
+import math
 from typing import Any
 
 
@@ -37,9 +38,14 @@ class Evidence:
         page = hit["page_number"]
         if isinstance(page, bool) or not isinstance(page, int) or page < 1:
             raise ValueError("retrieved evidence has an invalid physical PDF page")
-        return cls(reference, str(hit["id"]), float(hit["score"]), str(hit["text"]),
-                   str(hit["source_file"]), page, str(hit["source_identity"]),
-                   str(hit["document_version"]))
+        for key in ("id", "text", "source_file", "source_identity", "document_version"):
+            if not isinstance(hit[key], str) or not hit[key].strip():
+                raise ValueError(f"retrieved evidence has invalid {key}")
+        score = hit["score"]
+        if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(score):
+            raise ValueError("retrieved evidence has an invalid score")
+        return cls(reference, hit["id"], float(score), hit["text"],
+                   hit["source_file"], page, hit["source_identity"], hit["document_version"])
 
 
 @dataclass(frozen=True)
@@ -86,3 +92,4 @@ class AnswerResult:
                 for claim, citations in zip(self.claims, self.citations)
             ]
         return result
+

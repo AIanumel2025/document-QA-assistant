@@ -42,6 +42,8 @@ def evaluate_cases(cases: tuple[EvaluationCase, ...], ask: Callable[[str], Answe
             if source not in actual_sources:
                 failures.append(f"missing source: {source[0]} PDF p. {source[1]}")
         results.append({"name": case.name, "passed": not failures, "failures": failures,
-                        "actual_status": answer.status.value})
+                        "actual_status": answer.status.value, "answer": answer.answer,
+                        "reason": answer.reason, "error": answer.error})
     passed = sum(result["passed"] for result in results)
     return {"passed": passed, "total": len(results), "all_passed": passed == len(results), "cases": results}
+

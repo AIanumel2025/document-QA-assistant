@@ -102,3 +102,114 @@ def test_acceptance_evaluator_reports_real_failures():
     failed = evaluate_cases(cases, lambda _: AnswerResult(ResultStatus.ABSTAINED, answer=ABSTENTION))
     assert passed["all_passed"] and passed["passed"] == 1
     assert not failed["all_passed"] and failed["cases"][0]["failures"]
+
+
+
+@pytest.mark.parametrize("value", ["false", 0, None, [], {}])
+def test_inference_requires_boolean(value):
+    model = FakeModel()
+    model.generated["claims"][0]["inference"] = value
+    assert ask(model).status is ResultStatus.ERROR
+
+
+@pytest.mark.parametrize("index", [False, 0.0, "0"])
+def test_verification_requires_integer_index(index):
+    model = FakeModel(verified={"assessments": [{"claim_index": index, "status": "supported"}]})
+    assert ask(model).status is ResultStatus.ERROR
+
+
+def test_unknown_model_fields_are_rejected():
+    model = FakeModel()
+    model.generated["claims"][0]["source_file"] = "invented.pdf"
+    assert ask(model).status is ResultStatus.ERROR
+
+
+@pytest.mark.parametrize("field,value", [("source_file", []), ("text", 12), ("score", float("nan")), ("page_number", True)])
+def test_invalid_evidence_types_are_errors(field, value):
+    assert ask(hits=[{**hit(), field: value}]).status is ResultStatus.ERROR
+
+
+def adapter_with_response(content='{"claims": []}', finish_reason="stop", refusal=None):
+    from types import SimpleNamespace
+    from src.generate import OpenAIModelAdapter
+    response = SimpleNamespace(choices=[SimpleNamespace(
+        finish_reason=finish_reason,
+        message=SimpleNamespace(content=content, refusal=refusal))])
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
+        create=lambda **kwargs: response)))
+    return OpenAIModelAdapter("test-key", client=client)
+
+
+@pytest.mark.parametrize("content,finish,refusal,expected", [
+    ('{"claims": []}', "length", None, "incomplete"),
+    ('{"claims": []}', "content_filter", None, "incomplete"),
+    (None, "stop", "refused", "refused"),
+    (None, "stop", None, "empty"),
+    ("not JSON", "stop", None, "malformed"),
+])
+def test_adapter_rejects_refusal_incomplete_or_malformed(content, finish, refusal, expected):
+    with pytest.raises(ModelProviderError, match=expected):
+        adapter_with_response(content, finish, refusal).generate("q", ())
+
+
+def test_adapter_valid_json_uses_installed_sdk_contract():
+    assert adapter_with_response().generate("q", ()) == {"claims": []}
+
+
+def test_provider_error_includes_safe_status_and_code_only():
+    import httpx
+    from openai import RateLimitError
+    from types import SimpleNamespace
+    from src.generate import OpenAIModelAdapter
+    response = httpx.Response(429, request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions"))
+    def fail(**kwargs):
+        raise RateLimitError("SECRET_RAW_MESSAGE", response=response,
+                             body={"code": "credit_balance_exhausted", "type": "insufficient_quota"})
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=fail)))
+    with pytest.raises(ModelProviderError) as caught:
+        OpenAIModelAdapter("SECRET_KEY", client=client).generate("q", ())
+    assert "HTTP 429" in str(caught.value)
+    assert "credit_balance_exhausted" in str(caught.value)
+    assert "SECRET" not in str(caught.value)
+
+
+@pytest.mark.parametrize("failure_stage", ["settings", "credentials", "retriever"])
+def test_cli_initialization_errors_are_json(monkeypatch, capsys, failure_stage):
+    import json
+    import src.cli as cli
+    from types import SimpleNamespace
+    settings = SimpleNamespace(openai_api_key="", llm_model="test", llm_timeout=1, llm_max_output_tokens=10)
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    def fail(*args, **kwargs):
+        raise ValueError("initialization failed")
+    if failure_stage == "settings":
+        monkeypatch.setattr(cli, "get_settings", fail)
+    elif failure_stage == "retriever":
+        monkeypatch.setattr(cli, "OpenAIModelAdapter", lambda *args: object())
+        monkeypatch.setattr(cli, "PolicyRetriever", fail)
+    assert cli.main(["ask", "question", "--json"]) == 2
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert result["status"] == "error" and result["error"]
+    assert captured.err == ""
+
+
+def test_cli_closes_retriever_after_pipeline_error(monkeypatch, capsys):
+    import src.cli as cli
+    from types import SimpleNamespace
+    settings = SimpleNamespace(openai_api_key="test", llm_model="test", llm_timeout=1, llm_max_output_tokens=10)
+    resource = SimpleNamespace(search=lambda *args, **kwargs: [], close=lambda: closed.append(True))
+    closed = []
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(cli, "OpenAIModelAdapter", lambda *args: FakeModel(failure=ModelProviderError("failed")))
+    resource.search = lambda *args, **kwargs: [hit()]
+    monkeypatch.setattr(cli, "PolicyRetriever", lambda *args: resource)
+    assert cli.main(["ask", "question", "--json"]) == 2
+    assert closed == [True]
+
+
+def test_evaluator_exposes_application_error():
+    cases = (EvaluationCase("one", "q", ResultStatus.ANSWERED, (), ()),)
+    report = evaluate_cases(cases, lambda _: AnswerResult(ResultStatus.ERROR, error="model response was incomplete"))
+    assert report["cases"][0]["error"] == "model response was incomplete"
+    assert not report["all_passed"]

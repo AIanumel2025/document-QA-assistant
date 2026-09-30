@@ -27,7 +27,7 @@ class AnswerPipeline:
             if not evidence:
                 return AnswerResult(ResultStatus.ABSTAINED, answer=ABSTENTION, reason="no_retrieved_evidence")
             generated = self.model.generate(question, evidence)
-            if generated == {"claims": []}:
+            if isinstance(generated, dict) and generated == {"claims": []}:
                 return AnswerResult(ResultStatus.ABSTAINED, answer=ABSTENTION, reason="generator_found_insufficient_evidence")
             claims = parse_claims(generated)
             citations = validate_citations(claims, evidence)
@@ -41,3 +41,4 @@ class AnswerPipeline:
             return AnswerResult(ResultStatus.ERROR, error=str(exc))
         except (PolicyViolation, ValueError) as exc:
             return AnswerResult(ResultStatus.ERROR, error=f"answer validation failed: {exc}")
+

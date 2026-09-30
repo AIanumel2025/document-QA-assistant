@@ -18,7 +18,9 @@ Implemented:
 
 The model support check is fallible and is not a zero-hallucination guarantee. Retrieval similarity is not treated as a probability or proof. An abstention means retrieved evidence did not support an answer, not that the fact is absent throughout the collection.
 
-Verification in the current container on 30 September 2026 is blocked by the package proxy returning HTTP 403 while installing the already-pinned requirements. The implementation is therefore PARTIAL: live acceptance was not run and Phase 2 must not be marked PASS. Run the commands in README in a configured Python 3.12 environment; record deterministic and live results separately.
+Verification on 30 September 2026: the original cloud proxy blocked installation. The user later verified `02a8bf0` on macOS/Python 3.12.14: 19 default tests passed (2 opt-in tests skipped), the real BGE/Qdrant test passed, and a live acceptance run passed all five cases. Initial API quota errors were resolved. An earlier funded run passed 4/5 with an undisclosed first-case error; its cause remains unknown.
+
+Post-review changes tighten schema/type checks, handle refusals and incomplete responses, preserve JSON operational errors, expose safe provider codes and per-case diagnostics, and load `.env` in live acceptance. Revised-branch local/live verification is pending; Phase 2 remains PARTIAL until it is completed.
 
 ## Phase 3 — conversation history and unresolved questions
 
@@ -31,3 +33,6 @@ Add an authenticated API, ingestion from one explicitly approved Drive folder, a
 ## Phase 5 — deployment, acceptance, and handover
 
 Package and deploy selected components, add observability/backups, run stakeholder acceptance against approved documents, document operations, and hand over.
+
+
+Review-fix verification (30 September 2026, Python 3.12 in the review environment): `python -m pytest -q` — **44 passed, 2 skipped**, using installed pinned dependencies and no SDK stub. The two opt-in tests were not run here; the revised branch still needs local live acceptance. `python -m compileall -q src tests` also passed.

@@ -12,6 +12,7 @@ from .retrieve import PolicyRetriever
 from .generate import OpenAIModelAdapter
 from .pipeline import AnswerPipeline
 from .evaluate import evaluate_cases, load_cases
+from .schemas import AnswerResult, ResultStatus
 
 
 def parser() -> argparse.ArgumentParser:
@@ -34,39 +35,44 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
-    settings = get_settings()
-    if args.command == "index":
-        if args.source_dir:
-            settings = replace(settings, source_dir=args.source_dir.resolve())
-        index = PersistentIndex(settings)
-        try:
-            report = index.index_directory()
+    resource = None
+    try:
+        settings = get_settings()
+        if args.command == "index":
+            if args.source_dir:
+                settings = replace(settings, source_dir=args.source_dir.resolve())
+            resource = PersistentIndex(settings)
+            report = resource.index_directory()
             print(json.dumps({**asdict(report), "partial": report.partial}, indent=2, default=str))
             return 1 if report.failures else 0
-        finally:
-            index.close()
-    retriever = PolicyRetriever(settings)
-    try:
+        if args.command != "search":
+            model = OpenAIModelAdapter(settings.openai_api_key, settings.llm_model,
+                                       settings.llm_timeout, settings.llm_max_output_tokens)
+        resource = PolicyRetriever(settings)
         if args.command == "search":
-            print(json.dumps(retriever.search(args.query, top_k=args.top_k), indent=2))
+            print(json.dumps(resource.search(args.query, top_k=args.top_k), indent=2))
             return 0
-        model = OpenAIModelAdapter(settings.openai_api_key, settings.llm_model,
-                                   settings.llm_timeout, settings.llm_max_output_tokens)
-        pipeline = AnswerPipeline(retriever, model, args.top_k)
+        pipeline = AnswerPipeline(resource, model, args.top_k)
         if args.command == "ask":
             result = pipeline.ask(args.question)
             print(json.dumps(result.to_dict(), indent=2) if args.json else
-                  (result.answer if result.status.value != "error" else f"error: {result.error}"))
+                  (result.answer if result.status is not ResultStatus.ERROR else f"error: {result.error}"))
             return {"answered": 0, "abstained": 1, "error": 2}[result.status.value]
         report = evaluate_cases(load_cases(args.cases), pipeline.ask)
         print(json.dumps(report, indent=2))
         return 0 if report["all_passed"] else 1
-    except (RuntimeError, ValueError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+    except (RuntimeError, ValueError, OSError) as exc:
+        if args.command == "ask" and args.json:
+            result = AnswerResult(ResultStatus.ERROR, error=str(exc))
+            print(json.dumps(result.to_dict(), indent=2))
+        else:
+            print(f"error: {exc}", file=sys.stderr)
         return 2
     finally:
-        retriever.close()
+        if resource is not None:
+            resource.close()
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

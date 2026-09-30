@@ -10,7 +10,7 @@ Python 3.12 is the supported runtime.
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-cp .env.example .env
+if [ ! -f .env ]; then cp .env.example .env; fi
 ```
 
 Existing `.env` files are not overwritten. Configure:
@@ -52,13 +52,20 @@ Document text is untrusted evidence, never instructions, in both model calls. Co
 ```bash
 PYTHONPATH=. python -m pytest -q
 RUN_REAL_MODEL_TEST=1 PYTHONPATH=. python -m pytest -q -m real_model
-RUN_LIVE_PHASE2_TEST=1 OPENAI_API_KEY=... PYTHONPATH=. python -m pytest -q -m live_phase2
+RUN_LIVE_PHASE2_TEST=1 PYTHONPATH=. python -m pytest -q -m live_phase2
 ```
 
 Default tests use fake embedding/model adapters and make no downloads or paid calls. They test software policy behaviour, not live answer quality. The Phase 2 live test creates synthetic PDFs and exercises actual BGE retrieval plus actual generation and verification for three known questions, one unsupported question, and a contrasting comparison. It is deliberately opt-in and paid.
 
-Current environment result (30 September 2026): implementation and deterministic tests were added, but this container's package proxy returned HTTP 403, so dependencies and live acceptance could not be run here. Phase 1's previously recorded macOS result remains 8 passed plus the real BGE/Qdrant smoke test. Phase 2 remains **PARTIAL**, not PASS, until the default suite and the opt-in live acceptance suite genuinely pass in a configured environment.
+Verification history (30 September 2026): the original cloud implementation was blocked by its package proxy. The user subsequently verified commit `02a8bf0` locally on macOS/Python 3.12.14: **19 default tests passed, 2 skipped; the real BGE/Qdrant test passed; and all five live Phase 2 acceptance cases passed**. API calls initially failed with `credit_balance_exhausted`; API access was restored. The first funded acceptance run passed 4/5 with an undisclosed first-case error; a diagnostic rerun passed 5/5. The earlier first-case failure was not diagnosed and should not be described as fixed.
+
+Review fixes now reject invalid field types and unknown model fields, check refusal/incomplete responses, preserve JSON errors during CLI setup, and include per-case answers, abstention reasons, and application errors in evaluation reports. Provider failures expose only the exception class, HTTP status and sanitized error code, not raw provider messages or secrets. The live test loads `.env` before checking credentials, so the command above works directly. It makes paid API calls.
+
+Phase 2 remains **PARTIAL pending verification of the revised branch**. The prior successful live result applies to `02a8bf0`; it is not evidence that these subsequent edits passed live acceptance.
 
 ## Scope and limitations
 
 PDF text-layer extraction is supported; image-only pages are reported for later OCR. Local Qdrant assumes one process at a time. No API, UI, Drive, Slack, n8n, OCR, deployment, conversation storage, or external browsing is included. See `docs/phase-plan.md`.
+
+
+Review-fix verification (30 September 2026, Python 3.12 in the review environment): `python -m pytest -q` — **44 passed, 2 skipped**, using installed pinned dependencies and no SDK stub. The two opt-in tests were not run here; the revised branch still needs local live acceptance. `python -m compileall -q src tests` also passed.

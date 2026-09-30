@@ -16,18 +16,22 @@ def _normalise_quote(value: str) -> str:
 
 
 def parse_claims(payload: Any) -> tuple[Claim, ...]:
-    if not isinstance(payload, dict) or not isinstance(payload.get("claims"), list):
+    if not isinstance(payload, dict) or set(payload) != {"claims"} or not isinstance(payload.get("claims"), list):
         raise PolicyViolation("generation output must contain a claims array")
     claims = []
     for item in payload["claims"]:
         if not isinstance(item, dict) or not isinstance(item.get("text"), str) or not item["text"].strip():
             raise PolicyViolation("each claim must contain non-empty text")
+        if set(item) != {"text", "evidence_refs", "quotations", "inference"}:
+            raise PolicyViolation("claim fields do not match the required schema")
+        if type(item["inference"]) is not bool:
+            raise PolicyViolation("inference must be a boolean")
         refs, quotes = item.get("evidence_refs"), item.get("quotations")
-        if not isinstance(refs, list) or not refs or not all(isinstance(v, str) for v in refs):
+        if not isinstance(refs, list) or not refs or not all(isinstance(v, str) and v.strip() for v in refs):
             raise PolicyViolation("every substantive claim must cite evidence")
         if not isinstance(quotes, list) or len(quotes) != len(refs) or not all(isinstance(v, str) and v.strip() for v in quotes):
             raise PolicyViolation("every evidence reference must have a supporting quotation")
-        claims.append(Claim(item["text"].strip(), tuple(refs), tuple(quotes), item.get("inference") is True))
+        claims.append(Claim(item["text"].strip(), tuple(refs), tuple(quotes), item["inference"]))
     if not claims:
         raise PolicyViolation("generation produced no claims")
     return tuple(claims)
@@ -51,14 +55,14 @@ def validate_citations(claims: tuple[Claim, ...], evidence: tuple[Evidence, ...]
 
 
 def parse_support(payload: Any, claims: tuple[Claim, ...]) -> tuple[SupportStatus, ...]:
-    if not isinstance(payload, dict) or not isinstance(payload.get("assessments"), list):
+    if not isinstance(payload, dict) or set(payload) != {"assessments"} or not isinstance(payload.get("assessments"), list):
         raise PolicyViolation("verification output must contain an assessments array")
     values = payload["assessments"]
     if len(values) != len(claims):
         raise PolicyViolation("verification did not assess every claim")
     statuses = []
     for index, assessment in enumerate(values):
-        if not isinstance(assessment, dict) or assessment.get("claim_index") != index:
+        if not isinstance(assessment, dict) or set(assessment) != {"claim_index", "status"} or type(assessment.get("claim_index")) is not int or assessment["claim_index"] != index:
             raise PolicyViolation("verification claim indexes are incomplete or out of order")
         try:
             statuses.append(SupportStatus(assessment.get("status")))
@@ -74,3 +78,4 @@ def render_answer(claims: tuple[Claim, ...], citations: tuple[tuple[ResolvedCita
         unique = list(dict.fromkeys(citation.render() for citation in claim_citations))
         lines.append(f"{prefix}{claim.text} {' '.join(unique)}")
     return "\n".join(lines)
+
