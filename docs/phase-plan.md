@@ -1,6 +1,7 @@
 # Delivery phase plan
 
-## Phase 1 — reliable ingestion and persistent retrieval
+## Phase 1 — reliable ingestion and persistent retrieval - PASS
+
 
 Implemented:
 
@@ -12,7 +13,26 @@ Implemented:
 - Deterministic location/version/page/chunk UUID point IDs.
 - Persistent local Qdrant writes, idempotent re-indexing, and old-version cleanup after successful replacement.
 - Restart-safe evidence retrieval and CLI workflows.
-- Fast synthetic test coverage and an opt-in real-model persistence smoke test. On 2026-09-30, installation stopped at `PyMuPDF==1.24.14` because the package-index proxy returned HTTP 403. Syntax checks passed, but dependency-backed tests, real BGE verification, and separate-process CLI verification could not run; Phase 1 therefore remains PARTIAL rather than PASS.
+
+The project targets Python 3.12. Phase 1 was verified locally
+on macOS using Python 3.12.14 on 30 September 2026.
+
+Verification results:
+- Automated suite: 8 passed, 1 skipped. The skipped test was
+  the opt-in real-model test.
+- Real BGE/Qdrant smoke test: 1 passed, 8 deselected.
+- Separate-process CLI verification: all five checks passed:
+  indexing, filename/page provenance, duplicate prevention,
+  obsolete-version removal, and updated-content retrieval
+  after restart.
+
+Deprecation warnings were present but did not fail the tests.
+The earlier cloud package-proxy restriction prevented testing
+there; verification was subsequently completed locally.
+
+Answer generation, validated citations, abstention, and
+research synthesis remain Phase 2 work.
+
 
 Reliability boundary: PDF text-layer extraction is supported. Image-only pages are reported for OCR rather than silently accepted. Multi-file indexing can be partial and the command returns a non-zero status whenever any file fails. This pilot assumes a single process accesses the local Qdrant path at a time.
 

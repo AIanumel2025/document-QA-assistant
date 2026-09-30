@@ -4,7 +4,26 @@ This repository provides the persistent retrieval foundation for a document-grou
 
 ## Requirements and setup
 
-The implementation targets Python 3.12 and pins the complete package set in `requirements.txt` for reproducibility. Verification on Python 3.12.13 was attempted again on 2026-09-30. Syntax and repository checks passed, but the isolated environment could not download `PyMuPDF==1.24.14` because its package-index proxy rejected the request with HTTP 403. Consequently, dependency-backed tests, the real-model test, and real CLI checks remain blocked and are not claimed as passed here.
+### Phase 1 verification — PASS
+
+The project targets Python 3.12. Phase 1 was verified locally
+on macOS using Python 3.12.14.
+
+Verification results:
+- Automated suite: 8 passed, 1 skipped. The skipped test was
+  the opt-in real-model test.
+- Real BGE/Qdrant smoke test: 1 passed, 8 deselected.
+- Separate-process CLI verification: all five checks passed:
+  indexing, filename/page provenance, duplicate prevention,
+  obsolete-version removal, and updated-content retrieval
+  after restart.
+
+Deprecation warnings were present but did not fail the tests.
+The earlier cloud package-proxy restriction prevented testing
+there; verification was subsequently completed locally.
+
+Answer generation, validated citations, abstention, and
+research synthesis remain Phase 2 work.
 
 ```bash
 python -m venv .venv
