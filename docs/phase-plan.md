@@ -44,9 +44,13 @@ Review fixes record resolver provider/schema failures as error turns without cre
 
 The review environment ran the revised default suite with installed dependencies: **55 passed, 3 skipped**. Compilation also passed. The user subsequently verified review-fix commit `404f8f1` locally on macOS/Python 3.12.14 on 30 September 2026: **55 default tests passed, 3 skipped** in 4.20 seconds; the strengthened live Phase 3 test passed (**1 passed, 57 deselected**) in 22.66 seconds. Live assertions confirmed expected facts, physical-page citations, follow-up resolution, durable conversation state after reopen, scope isolation, and the persisted open unresolved record and initial attempt. Phase 3 is **PASS for this defined synthetic acceptance scope**. Model-based resolution/support remain fallible; authenticated isolation and live Slack transport remain deferred.
 
-## Phase 4 — API, approved Drive folder, and chosen interface
+## Phase 4 — API, approved Drive folder, and browser interface — PARTIAL
 
-Add an authenticated API, ingestion from one explicitly approved Drive folder, and the stakeholder-selected interface while preserving source authorization and provenance.
+Implemented a locally bound, single-worker FastAPI application with a server-configured bearer secret; bounded stateless/scoped questions; conversation, unresolved/retry, and ingestion endpoints; deterministic result shapes; and serialized ownership/cleanup of local SQLite/Qdrant resources. The Phase 2/3 answer and conversation services remain authoritative.
+
+Approved-folder ingestion uses a narrowly shared read-only service account, direct PDFs only, pagination, safe stable Drive-ID filenames and provenance, bounded temporary downloads, validation and atomic replacement, visible partial failures, rename-stable identity, idempotent chunking, and preservation/reporting rather than automatic deletion of missing sources.
+
+The browser page keeps its credential in memory, safely renders untrusted text, and provides conversations, question states and citations, unresolved retry, and approved-folder ingestion. Separate opt-in real API and Drive checks are provided; skips are not a pass. Status is **PARTIAL** until both real checks pass. Package installation was blocked by the review environment proxy, so FastAPI tests could not execute there; independent Drive and regression tests continued. Public deployment remains Phase 5.
 
 ## Phase 5 — deployment, acceptance, and handover
 

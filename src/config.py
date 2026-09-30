@@ -20,6 +20,16 @@ class Settings:
     llm_timeout: float = 30.0
     llm_max_output_tokens: int = 1200
     conversation_db_path: Path = Path("data/conversations.sqlite3")
+    api_bearer_token: str = ""
+    api_host: str = "127.0.0.1"
+    api_port: int = 8000
+    api_max_question_chars: int = 4000
+    api_max_history_turns: int = 20
+    api_max_top_k: int = 10
+    drive_folder_id: str = ""
+    drive_credentials_file: Path | None = None
+    drive_ingestion_dir: Path = Path("data/drive")
+    drive_max_file_bytes: int = 25 * 1024 * 1024
 
     def validate(self) -> "Settings":
         if self.chunk_size < 8:
@@ -34,6 +44,12 @@ class Settings:
             raise ValueError("LLM_TIMEOUT_SECONDS must be positive")
         if self.llm_max_output_tokens < 1:
             raise ValueError("LLM_MAX_OUTPUT_TOKENS must be positive")
+        if self.api_port < 1 or self.api_port > 65535:
+            raise ValueError("API_PORT must be between 1 and 65535")
+        if self.api_max_question_chars < 1 or self.api_max_history_turns < 1 or self.api_max_top_k < 1:
+            raise ValueError("API request limits must be positive")
+        if self.drive_max_file_bytes < 1:
+            raise ValueError("DRIVE_MAX_FILE_BYTES must be positive")
         return self
 
 
@@ -52,4 +68,15 @@ def get_settings(env_file: Path | None = None) -> Settings:
         llm_timeout=float(os.getenv("LLM_TIMEOUT_SECONDS", "30")),
         llm_max_output_tokens=int(os.getenv("LLM_MAX_OUTPUT_TOKENS", "1200")),
         conversation_db_path=Path(os.getenv("CONVERSATION_DB_PATH", "data/conversations.sqlite3")).resolve(),
+        api_bearer_token=os.getenv("API_BEARER_TOKEN", ""),
+        api_host=os.getenv("API_HOST", "127.0.0.1"),
+        api_port=int(os.getenv("API_PORT", "8000")),
+        api_max_question_chars=int(os.getenv("API_MAX_QUESTION_CHARS", "4000")),
+        api_max_history_turns=int(os.getenv("API_MAX_HISTORY_TURNS", "20")),
+        api_max_top_k=int(os.getenv("API_MAX_TOP_K", "10")),
+        drive_folder_id=os.getenv("GOOGLE_DRIVE_FOLDER_ID", ""),
+        drive_credentials_file=(Path(os.environ["GOOGLE_SERVICE_ACCOUNT_FILE"]).resolve()
+                                if os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE") else None),
+        drive_ingestion_dir=Path(os.getenv("DRIVE_INGESTION_DIR", "data/drive")).resolve(),
+        drive_max_file_bytes=int(os.getenv("DRIVE_MAX_FILE_BYTES", str(25 * 1024 * 1024))),
     ).validate()
