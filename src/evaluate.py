@@ -1,34 +1,47 @@
-import logging
-from typing import List, Dict, Any
+"""Runnable labelled acceptance evaluation (not a model-as-judge score)."""
 
-# Example framework-agnostic evaluator
-class RAGEvaluator:
-    def __init__(self, judge_model="gpt-4o"):
-        self.judge = judge_model
+from dataclasses import dataclass
+import json
+from pathlib import Path
+from typing import Callable
 
-    def evaluate_faithfulness(self, query: str, context: str, response: str) -> float:
-        """
-        Judge whether every claim in the response is supported by the context.
-        Score: 0.0 to 1.0
-        """
-        prompt = f"""
-        You are an expert compliance auditor. 
-        Context: {context}
-        Answer: {response}
-        Task: Identify any claims in the Answer that are NOT supported by the Context.
-        Return a score: 1.0 (fully faithful) to 0.0 (contains hallucinations).
-        """
-        raise NotImplementedError("Faithfulness evaluation is planned for Phase 2")
+from .schemas import AnswerResult, ResultStatus
 
-    def evaluate_answer_relevance(self, query: str, response: str) -> float:
-        """
-        Judge whether the response actually answers the query.
-        """
-        raise NotImplementedError("Answer relevance evaluation is planned for Phase 2")
 
-def main():
-    # 1. Load a 'Golden Set' of 20-30 known question/answer/source pairs
-    # 2. Run the RAG pipeline for each query
-    # 3. Calculate mean scores for Faithfulness and Relevance
-    # 4. If mean < 0.9, block deployment
-    pass
+@dataclass(frozen=True)
+class EvaluationCase:
+    name: str
+    question: str
+    expected_status: ResultStatus
+    expected_facts: tuple[str, ...]
+    expected_sources: tuple[tuple[str, int], ...]
+
+
+def load_cases(path: Path) -> tuple[EvaluationCase, ...]:
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    return tuple(EvaluationCase(
+        item["name"], item["question"], ResultStatus(item["expected_status"]),
+        tuple(item.get("expected_facts", [])),
+        tuple((source["source_file"], source["page_number"]) for source in item.get("expected_sources", [])),
+    ) for item in raw)
+
+
+def evaluate_cases(cases: tuple[EvaluationCase, ...], ask: Callable[[str], AnswerResult]) -> dict:
+    results = []
+    for case in cases:
+        answer = ask(case.question)
+        failures = []
+        if answer.status is not case.expected_status:
+            failures.append(f"expected {case.expected_status.value}, got {answer.status.value}")
+        rendered = (answer.answer or "").casefold()
+        for fact in case.expected_facts:
+            if fact.casefold() not in rendered:
+                failures.append(f"missing expected fact: {fact}")
+        actual_sources = {(c.source_file, c.page_number) for group in answer.citations for c in group}
+        for source in case.expected_sources:
+            if source not in actual_sources:
+                failures.append(f"missing source: {source[0]} PDF p. {source[1]}")
+        results.append({"name": case.name, "passed": not failures, "failures": failures,
+                        "actual_status": answer.status.value})
+    passed = sum(result["passed"] for result in results)
+    return {"passed": passed, "total": len(results), "all_passed": passed == len(results), "cases": results}
