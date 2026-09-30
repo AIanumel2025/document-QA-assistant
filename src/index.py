@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
+from typing import Callable
 
 from qdrant_client import QdrantClient
 from qdrant_client.http import models
@@ -114,6 +115,61 @@ class PersistentIndex:
             except Exception as exc:
                 report.failures.append({"file": str(pdf_path), "error": f"indexing failed: {exc}"})
         return report
+
+    def replace_document(self, candidate: Path, approved_dir: Path, metadata: dict[str, str],
+                         publish: Callable[[], None]) -> int:
+        """Publish one replacement, restoring the prior searchable version on failure.
+
+        The caller holds the application's storage lock.  Embedding completes before
+        Qdrant is touched.  Existing points (including vectors) are retained in memory
+        until Qdrant cleanup and the filesystem/manifest publication both succeed.
+        """
+        ingestion = parse_pdf(candidate, approved_dir, metadata)
+        if not ingestion.succeeded:
+            raise RuntimeError(ingestion.error or "invalid PDF")
+        chunks = [chunk for page in ingestion.pages for chunk in chunk_page(
+            page, self.embedder.tokenizer, self.settings.chunk_size, self.settings.chunk_overlap)]
+        if not chunks:
+            raise RuntimeError("no non-empty chunks produced")
+        vectors = self.embedder.encode_documents([chunk.embedding_input for chunk in chunks])
+        new_points = [models.PointStruct(id=chunk.point_id, vector=vector.tolist(), payload=chunk.payload)
+                      for chunk, vector in zip(chunks, vectors)]
+        identity, version = ingestion.pages[0].source_identity, ingestion.pages[0].document_version
+        identity_filter = models.Filter(must=[models.FieldCondition(
+            key="source_identity", match=models.MatchValue(value=identity))])
+        old_records, offset = [], None
+        while True:
+            records, offset = self.client.scroll(self.settings.collection_name, scroll_filter=identity_filter,
+                                                  limit=100, offset=offset, with_payload=True, with_vectors=True)
+            old_records.extend(records)
+            if offset is None:
+                break
+
+        def restore() -> None:
+            self.client.delete(self.settings.collection_name,
+                               points_selector=models.FilterSelector(filter=models.Filter(must=[
+                                   models.FieldCondition(key="source_identity", match=models.MatchValue(value=identity)),
+                                   models.FieldCondition(key="document_version", match=models.MatchValue(value=version)),
+                               ])), wait=True)
+            if old_records:
+                self.client.upsert(self.settings.collection_name, points=[models.PointStruct(
+                    id=record.id, vector=record.vector, payload=record.payload) for record in old_records], wait=True)
+
+        try:
+            self.client.upsert(self.settings.collection_name, points=new_points, wait=True)
+            self.client.delete(self.settings.collection_name,
+                               points_selector=models.FilterSelector(filter=models.Filter(
+                                   must=[models.FieldCondition(key="source_identity", match=models.MatchValue(value=identity))],
+                                   must_not=[models.FieldCondition(key="document_version", match=models.MatchValue(value=version))])),
+                               wait=True)
+            publish()
+        except Exception:
+            try:
+                restore()
+            except Exception as rollback_error:
+                raise RuntimeError("replacement failed and index rollback also failed; restore from backup") from rollback_error
+            raise
+        return len(new_points)
 
     def point_count(self) -> int:
         return self.client.count(self.settings.collection_name, exact=True).count

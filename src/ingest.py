@@ -69,10 +69,10 @@ def _drive_metadata(approved_dir: Path, pdf_path: Path) -> dict[str, str]:
         return {}
 
 
-def parse_pdf(pdf_path: Path, approved_dir: Path) -> IngestionResult:
+def parse_pdf(pdf_path: Path, approved_dir: Path, metadata_override: dict[str, str] | None = None) -> IngestionResult:
     result = IngestionResult(path=pdf_path)
     try:
-        metadata_override = _drive_metadata(approved_dir, pdf_path)
+        metadata_override = metadata_override if metadata_override is not None else _drive_metadata(approved_dir, pdf_path)
         identity = metadata_override.get("source_identity") or source_identity(pdf_path, approved_dir)
         version = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
         with fitz.open(pdf_path) as document:

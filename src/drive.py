@@ -9,9 +9,11 @@ import os
 from pathlib import Path
 import re
 import tempfile
-from typing import Protocol
+from typing import Protocol, TYPE_CHECKING
 
 from .ingest import parse_pdf
+if TYPE_CHECKING:
+    from .index import PersistentIndex
 
 PDF_MIME = "application/pdf"
 
@@ -108,7 +110,7 @@ class DriveIngestor:
         except (FileNotFoundError, ValueError):
             return {}
 
-    def sync(self) -> DriveIngestionReport:
+    def sync(self, index: "PersistentIndex | None" = None) -> DriveIngestionReport:
         self.directory.mkdir(parents=True, exist_ok=True)
         report, files, token = DriveIngestionReport(), [], None
         while True:
@@ -147,16 +149,41 @@ class DriveIngestor:
                     temp.flush(); os.fsync(temp.fileno())
                 if count > self.max_bytes:
                     raise ValueError("download exceeds configured size limit")
-                # Validate before replacement, using the final metadata for stable identity/provenance.
-                validation = parse_pdf(temp_path, self.directory)
+                validation = parse_pdf(temp_path, self.directory, metadata)
                 if not validation.succeeded:
                     raise ValueError(validation.error or "invalid PDF")
-                os.replace(temp_path, destination)
+                def publish() -> None:
+                    backup = destination.with_suffix(".pdf.rollback")
+                    if destination.exists():
+                        os.replace(destination, backup)
+                    try:
+                        os.replace(temp_path, destination)
+                        current[local_name] = metadata
+                        self._write_manifest(current)
+                    except Exception:
+                        if destination.exists():
+                            destination.unlink()
+                        if backup.exists():
+                            os.replace(backup, destination)
+                        if prior:
+                            current[local_name] = prior
+                        else:
+                            current.pop(local_name, None)
+                        self._write_manifest(current)
+                        raise
+                    backup.unlink(missing_ok=True)
+                if index is None:
+                    publish()
+                else:
+                    report.points_written += index.replace_document(temp_path, self.directory, metadata, publish)
+                    report.indexed += 1
                 report.downloaded += 1
             except Exception as exc:
                 report.failures.append({"file": item.name, "error": f"download failed: {type(exc).__name__}"})
                 if prior:
                     current[local_name] = prior
+                else:
+                    current.pop(local_name, None)
             finally:
                 if temp_path and temp_path.exists():
                     temp_path.unlink()
@@ -166,7 +193,12 @@ class DriveIngestor:
                 report.removed_or_inaccessible.append({"file": metadata.get("source_file", local_name),
                                                        "reason": "not returned by approved folder listing; retained in index"})
                 current.setdefault(local_name, metadata)
+        self._write_manifest(current)
+        return report
+
+    def _write_manifest(self, current: dict[str, dict[str, str]]) -> None:
         temporary = self.manifest_path.with_suffix(".tmp")
         temporary.write_text(json.dumps(current, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        with temporary.open("r+") as stream:
+            os.fsync(stream.fileno())
         os.replace(temporary, self.manifest_path)
-        return report

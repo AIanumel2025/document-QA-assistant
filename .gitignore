@@ -13,3 +13,7 @@ data/*.sqlite3
 
 # Downloaded approved Drive PDFs and source metadata are local runtime data.
 data/drive/
+runtime/
+backups/
+*credential*.json
+*service-account*.json
