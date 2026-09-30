@@ -1,111 +1,86 @@
-import json
-import logging
-import hashlib
-from pathlib import Path
-from typing import Any, Dict, List
-from dataclasses import dataclass, field
+"""Tokenizer-aware chunking and BGE embeddings."""
+
+from dataclasses import dataclass
+import uuid
 
 from sentence_transformers import SentenceTransformer
-from tqdm import tqdm
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-log = logging.getLogger(__name__)
+from .ingest import PageRecord
 
-PARSED_DIR = Path("data/chunks")
-EMBEDDING_MODEL_NAME = "BAAI/bge-base-en-v1.5" # we consider BAAI because policy documents are dense and it has a stronger recall for complex regulatory language
+QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: "
+POINT_NAMESPACE = uuid.UUID("cf790765-ccdb-48d6-b817-58d5dbcedd09")
+
 
 @dataclass
-class PolicyChunk:
-    chunk_id: str
+class DocumentChunk:
+    point_id: str
     text: str
-    metadata: dict = field(default_factory=dict)
+    embedding_input: str
+    payload: dict
 
-def chunk_text(page_data: Dict[str, Any], chunk_size: int = 1000, overlap: int = 200) -> List[PolicyChunk]:
-    """
-    Splits page text into overlapping chunks to ensure semantic context isn't 
-    lost across hard boundaries.
-    """
-    text = page_data["raw_text"]
-    words = text.split()
-    chunks = []
-    
-    # Convert token limits roughly to word limits (approx 1.3 tokens per word)
-    word_chunk_size = int(chunk_size / 1.3)
-    word_overlap = int(overlap / 1.3)
-    
-    for i in range(0, len(words), word_chunk_size - word_overlap):
-        chunk_words = words[i: i + word_chunk_size]
-        chunk_text = " ".join(chunk_words)
-        
-        # Create a deterministic ID based on the text content
-        chunk_id = hashlib.md5(chunk_text.encode('utf-8')).hexdigest()
-        
-        # Inject the metadata into the payload so it travels with the vector
-        metadata = {
-            "source_file": page_data["source_file"],
-            "title": page_data["title"],
-            "issuing_body": page_data["issuing_body"],
-            "page_number": page_data["page_number"]
+
+class EmbeddingModel:
+    """One reusable SentenceTransformer and its actual tokenizer."""
+
+    def __init__(self, model_name: str):
+        self.model_name = model_name
+        self.model = SentenceTransformer(model_name)
+        self.tokenizer = self.model.tokenizer
+
+    @property
+    def dimension(self) -> int:
+        return self.model.get_sentence_embedding_dimension()
+
+    def encode_documents(self, texts: list[str]):
+        return self.model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
+
+    def encode_query(self, query: str):
+        return self.model.encode(QUERY_INSTRUCTION + query, normalize_embeddings=True, show_progress_bar=False)
+
+
+def make_point_id(page: PageRecord, chunk_position: int) -> str:
+    key = f"{page.source_identity}\0{page.document_version}\0{page.page_number}\0{chunk_position}"
+    return str(uuid.uuid5(POINT_NAMESPACE, key))
+
+
+def chunk_page(page: PageRecord, tokenizer, chunk_size: int, overlap: int) -> list[DocumentChunk]:
+    if chunk_size < 8 or overlap < 0 or overlap >= chunk_size:
+        raise ValueError("chunk_size must be >= 8 and overlap must be in [0, chunk_size)")
+    model_limit = getattr(tokenizer, "model_max_length", chunk_size)
+    if isinstance(model_limit, int) and model_limit < 1_000_000 and chunk_size > model_limit:
+        raise ValueError(f"chunk_size {chunk_size} exceeds tokenizer limit {model_limit}")
+
+    prefix = f"Document: {page.title}\n"
+    prefix_ids = tokenizer.encode(prefix, add_special_tokens=False)
+    special_count = tokenizer.num_special_tokens_to_add(pair=False)
+    body_budget = chunk_size - len(prefix_ids) - special_count
+    if body_budget <= overlap:
+        raise ValueError("title metadata leaves no usable token budget after overlap")
+    body_ids = tokenizer.encode(page.raw_text, add_special_tokens=False)
+    chunks: list[DocumentChunk] = []
+    start = 0
+    position = 0
+    while start < len(body_ids):
+        token_slice = body_ids[start:start + body_budget]
+        body = tokenizer.decode(token_slice, skip_special_tokens=True).strip()
+        if not body:
+            break
+        embedding_input = prefix + body
+        actual = tokenizer.encode(embedding_input, add_special_tokens=True, truncation=False)
+        if len(actual) > chunk_size:
+            raise RuntimeError("tokenizer produced an over-budget embedding input")
+        payload = {
+            "text": body,
+            "source_file": page.source_file,
+            "source_identity": page.source_identity,
+            "document_version": page.document_version,
+            "title": page.title,
+            "page_number": page.page_number,
+            "chunk_position": position,
         }
-        
-        # Prepend the title to the text to give the embedding model maximum context
-        enriched_text = f"Document: {metadata['title']}\n{chunk_text}"
-        
-        chunks.append(PolicyChunk(chunk_id=chunk_id, text=enriched_text, metadata=metadata))
-        
+        chunks.append(DocumentChunk(make_point_id(page, position), body, embedding_input, payload))
+        if start + body_budget >= len(body_ids):
+            break
+        start += body_budget - overlap
+        position += 1
     return chunks
-
-def main():
-    input_file = PARSED_DIR / "parsed_pages.jsonl"
-    if not input_file.exists():
-        log.error(f"Input file {input_file} not found. Run ingest.py first.")
-        return
-
-    # 1. Load and chunk the parsed pages
-    log.info("Loading parsed pages and generating overlapping chunks...")
-    all_chunks: List[PolicyChunk] = []
-    with open(input_file, "r", encoding="utf-8") as f:
-        for line in f:
-            page_data = json.loads(line)
-            page_chunks = chunk_text(page_data)
-            all_chunks.extend(page_chunks)
-            
-    log.info(f"Generated {len(all_chunks)} chunks.")
-
-    # 2. Load the embedding model
-    log.info(f"Loading embedding model: {EMBEDDING_MODEL_NAME}...")
-    model = SentenceTransformer(EMBEDDING_MODEL_NAME)
-
-    # 3. Embed the chunks
-    log.info("Embedding chunks...")
-    texts_to_embed = [c.text for c in all_chunks]
-    
-    # BGE models require a specific prompt for retrieval instructions
-    prompt = "Represent this sentence for searching relevant passages: "
-    texts_to_embed = [prompt + t for t in texts_to_embed]
-
-    embeddings = model.encode(
-        texts_to_embed, 
-        batch_size=32, 
-        show_progress_bar=True, 
-        normalize_embeddings=True
-    )
-
-    # 4. Save the finalized records ready for Qdrant
-    output_file = PARSED_DIR / "embedded_chunks.jsonl"
-    with open(output_file, "w", encoding="utf-8") as f:
-        for chunk, embedding in zip(all_chunks, embeddings):
-            record = {
-                "id": chunk.chunk_id,
-                "vector": embedding.tolist(),
-                "payload": {
-                    "text": chunk.text,
-                    **chunk.metadata
-                }
-            }
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
-            
-    log.info(f"Saved embedded records to {output_file}. Ready for retrieval.")
-
-if __name__ == "__main__":
-    main()

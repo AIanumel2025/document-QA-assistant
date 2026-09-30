@@ -1,53 +1,87 @@
-# document-QA-assistant
+# Document QA Assistant — Phase 1
 
-In this repository I build a RAG pipeline for ingesting, indexing, and querying dense institutional documents (like NIST, NHS, or UK GOV policy).
+This repository provides the persistent retrieval foundation for a document-grounded research assistant. It extracts approved local PDFs, preserves filename and physical-page provenance, creates tokenizer-bounded BGE embeddings, writes them to local persistent Qdrant storage, and retrieves evidence candidates after a process restart. It does **not** generate answers or validate citations yet.
 
-Instead of reading hundreds of pages, this tool lets you ask plain-English questions and receive accurate, cited answers directly from your regulatory library.
+## Requirements and setup
 
-### Process
----
-The pipeline is built in five logical steps as follows:
+### Phase 1 verification — PASS
 
-* Ingestion Stage: We scan the PDF documents. Instead of taking its picture, we extract the actual text and preserve vital metadata (like the source document title and page number) so you always know where information came from.
+The project targets Python 3.12. Phase 1 was verified locally
+on macOS using Python 3.12.14.
 
-* Embedding Stage: We chop the required document texts into manageable, overlapping "chunks" of text. We then turn these chunks into mathematical vectors (lists of numbers) that capture the meaning of the text, allowing the system to understand concepts even if the exact keywords don't match.
+Verification results:
+- Automated suite: 8 passed, 1 skipped. The skipped test was
+  the opt-in real-model test.
+- Real BGE/Qdrant smoke test: 1 passed, 8 deselected.
+- Separate-process CLI verification: all five checks passed:
+  indexing, filename/page provenance, duplicate prevention,
+  obsolete-version removal, and updated-content retrieval
+  after restart.
 
-* Retrieval Stage: In this stage, the system searches the database for the most relevant sections of text when you ask a question. We use "metadata filtering" to make this accurate, for example, only searching within NHS documents if you are asking about health policy.
+Deprecation warnings were present but did not fail the tests.
+The earlier cloud package-proxy restriction prevented testing
+there; verification was subsequently completed locally.
 
-* Generation Stage: We feed the relevant chunks to a Large Language Model (LLM). The model is strictly instructed to answer only using the provided text and to cite the document and page number for every claim it makes.
+Answer generation, validated citations, abstention, and
+research synthesis remain Phase 2 work.
 
-* Evaluation Stage: To prevent the system from hallucinations, we use an automated 'judge' to verify that every answer is backed by the source material.
-
-### Project Structure
----
-```
-document-QA-assistant/
-├── data/
-│   ├── raw/           # PDF files go in here
-│   └── chunks/        # Automatically generated cache of text and vectors
-├── src/
-│   ├── ingest.py      # Extracts text and metadata from PDFs
-│   ├── embed.py       # Turns text chunks into searchable vectors
-│   ├── retrieve.py    # Finds the right information based on your question
-│   ├── generate.py    # Generates a clear, cited answer
-│   └── evaluate.py    # Verifies the accuracy of the system
-├── tests/             # Scripts to verify each stage works as expected
-├── .env               # Configuration (API keys, etc.)
-└── requirements.txt   # List of tools and libraries needed
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+cp .env.example .env
 ```
 
-### Getting Started
----
-* Setting up your Environment
- You create an `.env` file in the root directory and add your API keys:
-`OPENAI_API_KEY=your_key_here`
+Configuration is loaded centrally from the environment (and `.env`, when present):
 
-* Install Dependencies
-`pip install -r requirements.txt`
+| Variable | Default | Purpose |
+|---|---|---|
+| `APPROVED_SOURCE_DIR` | `data/raw` | Only PDFs beneath this directory are discovered |
+| `QDRANT_PATH` | `data/qdrant` | Persistent local Qdrant files and compatibility manifest |
+| `QDRANT_COLLECTION` | `research_documents` | Collection name |
+| `EMBEDDING_MODEL` | `BAAI/bge-base-en-v1.5` | Passage/query embedding model |
+| `CHUNK_SIZE` | `384` | Maximum tokenizer tokens, including title and special tokens |
+| `CHUNK_OVERLAP` | `48` | Overlapping body tokens |
 
-* Ingest Data
-You drop your policy PDFs into the data/raw/ and run the ingestion script:
-`python src/ingest.py`
+The real model is downloaded from Hugging Face on first use. `.env`, source documents, local indexes, caches, and OS artifacts are ignored by Git. Do not place secrets in `.env.example`.
 
-* Persist and Query
-We proceed through the scrips in order to build the vector database and begin querying the documents
+## Index PDFs
+
+Place approved PDFs under `data/raw` (subdirectories are supported), then run:
+
+```bash
+python -m src.cli index --source-dir data/raw
+```
+
+Each point records a location-derived source identity, SHA-256 document version, filename, title, one-based physical PDF page, chunk position, and text. Point IDs are deterministic UUIDs derived from source identity, version, page, and chunk position. Re-indexing unchanged content upserts the same IDs; after a changed file is successfully embedded and written, its older-version points are removed.
+
+The JSON report distinguishes blank pages, image-only pages needing OCR, parsing failures, and indexing failures. A document without extractable text is a failure, not a success. OCR is outside Phase 1.
+
+## Search persistent storage
+
+```bash
+python -m src.cli search "What was the reported outcome?" --top-k 5
+```
+
+The command reopens the same configured Qdrant path and returns evidence candidates with point ID, similarity score, text, filename, physical page, source identity, and document version. These results are **not** generated answers. Empty and configuration-incompatible indexes produce explicit errors.
+
+BGE's retrieval instruction is applied to queries only. Document inputs contain title context but no query instruction. One model instance is reused by each CLI process.
+
+## Tests
+
+```bash
+pytest -q
+```
+
+The fast suite uses explicitly fake deterministic embeddings while exercising real PDF parsing and local Qdrant persistence. It does not instantiate or download BGE. It covers short-text provenance, mixed readable/scanned PDFs, physical page numbers, token limits, uninstructed passage inputs, location-specific point IDs, idempotence, changed-file cleanup, close/reopen retrieval fields, source-root enforcement, visible PDF failures, and deliberately unimplemented evaluation.
+
+For a real BGE smoke test (downloads the model), run:
+
+```bash
+RUN_REAL_MODEL_TEST=1 pytest -q -m real_model
+```
+
+## Scope
+
+Phase 1 intentionally does not add an API, UI, Slack, Drive, n8n, cloud deployment, answer generation, citation validation, or research synthesis. See `docs/phase-plan.md` for completed and future work.
