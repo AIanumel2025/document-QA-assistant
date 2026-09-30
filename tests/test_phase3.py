@@ -76,3 +76,58 @@ def test_history_cli_json_and_exit_code(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(conversation_db_path=db))
     assert cli.main(["conversation-history", "c", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)[0]["status"] == "answered"
+
+
+
+def test_resolver_failures_persist_as_errors_without_retrieval(tmp_path):
+    from src.generate import ModelProviderError
+    for failure in (ModelProviderError("resolver provider unavailable"), ValueError("invalid resolver JSON")):
+        store = ConversationStore(tmp_path / type(failure).__name__)
+        called = []
+        class BrokenResolver:
+            def resolve(self, question, history):
+                raise failure
+        try:
+            result = ConversationService(store, BrokenResolver(), lambda q: called.append(q)).ask("c", "Who were they?")
+            assert result.status is ResultStatus.ERROR and result.error == str(failure)
+            turn = store.history("c")[0]
+            assert turn.status == "error" and turn.reason == str(failure)
+            assert turn.resolved_question is None
+            assert called == [] and store.list_unresolved() == []
+        finally:
+            store.close()
+
+
+def test_sqlite_cli_errors_are_json_without_traceback(monkeypatch, tmp_path, capsys):
+    import sqlite3
+    import src.cli as cli
+    import pytest
+    monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(conversation_db_path=tmp_path / "db"))
+    def broken_store(*args):
+        raise sqlite3.OperationalError("raw database details")
+    monkeypatch.setattr(cli, "ConversationStore", broken_store)
+    for args in (["conversation-history", "c", "--json"], ["unresolved-list", "--json"]):
+        assert cli.main(args) == 2
+        captured = capsys.readouterr()
+        assert json.loads(captured.out) == {"status": "error", "error": "conversation storage failed: OperationalError"}
+        assert captured.err == ""
+    assert cli.main(["conversation-history", "c"]) == 2
+    captured = capsys.readouterr()
+    assert "conversation storage failed" in captured.err and "Traceback" not in captured.err
+
+
+def test_store_closes_connection_when_initialization_fails(monkeypatch, tmp_path):
+    import sqlite3
+    import pytest
+    import src.conversation as conversation
+    closed = []
+    class BrokenConnection:
+        row_factory = None
+        def execute(self, *args):
+            raise sqlite3.OperationalError("schema setup failed")
+        def close(self):
+            closed.append(True)
+    monkeypatch.setattr(conversation.sqlite3, "connect", lambda *args: BrokenConnection())
+    with pytest.raises(sqlite3.OperationalError):
+        ConversationStore(tmp_path / "db")
+    assert closed == [True]

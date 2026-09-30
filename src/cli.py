@@ -5,6 +5,7 @@ from dataclasses import asdict, replace
 import json
 from pathlib import Path
 import sys
+import sqlite3
 
 from .config import get_settings
 from .index import PersistentIndex
@@ -103,19 +104,24 @@ def main(argv: list[str] | None = None) -> int:
         report = evaluate_cases(load_cases(args.cases), pipeline.ask)
         print(json.dumps(report, indent=2))
         return 0 if report["all_passed"] else 1
-    except (RuntimeError, ValueError, OSError) as exc:
-        if args.command in {"ask", "unresolved-retry"} and args.json:
-            result = AnswerResult(ResultStatus.ERROR, error=str(exc))
+    except (RuntimeError, ValueError, OSError, sqlite3.Error) as exc:
+        error = (f"conversation storage failed: {type(exc).__name__}"
+                 if isinstance(exc, sqlite3.Error) else str(exc))
+        if getattr(args, "json", False):
+            result = AnswerResult(ResultStatus.ERROR, error=error)
             print(json.dumps(result.to_dict(), indent=2))
         else:
-            print(f"error: {exc}", file=sys.stderr)
+            print(f"error: {error}", file=sys.stderr)
         return 2
     finally:
-        if resource is not None:
-            resource.close()
-        if store is not None:
-            store.close()
+        try:
+            if resource is not None:
+                resource.close()
+        finally:
+            if store is not None:
+                store.close()
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

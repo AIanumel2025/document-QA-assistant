@@ -47,36 +47,40 @@ class ConversationStore:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.connection = sqlite3.connect(self.path)
-        self.connection.row_factory = sqlite3.Row
-        self.connection.execute("PRAGMA foreign_keys = ON")
-        self.connection.executescript("""
-        CREATE TABLE IF NOT EXISTS conversations (
-          id TEXT PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS turns (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          conversation_id TEXT NOT NULL REFERENCES conversations(id),
-          original_question TEXT NOT NULL, resolved_question TEXT,
-          status TEXT NOT NULL, answer TEXT, citations_json TEXT NOT NULL DEFAULT '[]',
-          reason TEXT, created_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS unresolved_questions (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          conversation_id TEXT NOT NULL REFERENCES conversations(id),
-          original_question TEXT NOT NULL, resolved_question TEXT NOT NULL,
-          reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open',
-          created_at TEXT NOT NULL, updated_at TEXT NOT NULL, resolved_at TEXT
-        );
-        CREATE UNIQUE INDEX IF NOT EXISTS one_open_unresolved
-          ON unresolved_questions(conversation_id, original_question, resolved_question)
-          WHERE status='open';
-        CREATE TABLE IF NOT EXISTS unresolved_attempts (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          unresolved_id INTEGER NOT NULL REFERENCES unresolved_questions(id),
-          status TEXT NOT NULL, reason TEXT, answer TEXT, created_at TEXT NOT NULL
-        );
-        """)
-        self.connection.commit()
+        try:
+            self.connection.row_factory = sqlite3.Row
+            self.connection.execute("PRAGMA foreign_keys = ON")
+            self.connection.executescript("""
+            CREATE TABLE IF NOT EXISTS conversations (
+              id TEXT PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS turns (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              conversation_id TEXT NOT NULL REFERENCES conversations(id),
+              original_question TEXT NOT NULL, resolved_question TEXT,
+              status TEXT NOT NULL, answer TEXT, citations_json TEXT NOT NULL DEFAULT '[]',
+              reason TEXT, created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS unresolved_questions (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              conversation_id TEXT NOT NULL REFERENCES conversations(id),
+              original_question TEXT NOT NULL, resolved_question TEXT NOT NULL,
+              reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open',
+              created_at TEXT NOT NULL, updated_at TEXT NOT NULL, resolved_at TEXT
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS one_open_unresolved
+              ON unresolved_questions(conversation_id, original_question, resolved_question)
+              WHERE status='open';
+            CREATE TABLE IF NOT EXISTS unresolved_attempts (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              unresolved_id INTEGER NOT NULL REFERENCES unresolved_questions(id),
+              status TEXT NOT NULL, reason TEXT, answer TEXT, created_at TEXT NOT NULL
+            );
+            """)
+            self.connection.commit()
+        except sqlite3.Error:
+            self.connection.close()
+            raise
 
     def close(self) -> None:
         self.connection.close()
@@ -180,7 +184,13 @@ class ConversationService:
         self.store, self.resolver, self.ask_grounded = store, resolver, ask
 
     def ask(self, conversation_id: str, question: str) -> AnswerResult:
-        resolution = self.resolver.resolve(question, self.store.history(conversation_id))
+        try:
+            resolution = self.resolver.resolve(question, self.store.history(conversation_id))
+        except (RuntimeError, ValueError) as exc:
+            # Resolver failures are operational errors, never research abstentions.
+            result = AnswerResult(ResultStatus.ERROR, error=str(exc))
+            self.store.add_turn(conversation_id, question, None, result)
+            return result
         if resolution.status == "clarification_required":
             result = AnswerResult(ResultStatus.CLARIFICATION_REQUIRED, reason=resolution.reason or "ambiguous_reference")
             self.store.add_turn(conversation_id, question, None, result)
@@ -206,3 +216,4 @@ class ConversationService:
             self.store.add_turn(item["conversation_id"], item["original_question"],
                                 item["resolved_question"], result)
         return result
+
