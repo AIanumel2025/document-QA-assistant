@@ -2,7 +2,7 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HF_HOME=/var/lib/document-qa/model-cache
 WORKDIR /app
 RUN groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --home /app app \
- && mkdir -p /var/lib/document-qa/{qdrant,drive,sqlite,approved,model-cache} \
+ && mkdir -p /var/lib/document-qa/qdrant /var/lib/document-qa/drive /var/lib/document-qa/sqlite /var/lib/document-qa/approved /var/lib/document-qa/model-cache \
  && chown -R app:app /app /var/lib/document-qa
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt

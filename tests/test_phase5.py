@@ -48,8 +48,9 @@ def test_replacement_failures_keep_pdf_metadata_and_searchable_version(recovery,
         original = index.client.delete; calls = 0
         def fail_cleanup(*args, **kwargs):
             nonlocal calls; calls += 1
+            result = original(*args, **kwargs)
             if calls == 1: raise RuntimeError("injected")
-            return original(*args, **kwargs)
+            return result
         monkeypatch.setattr(index.client, "delete", fail_cleanup)
     report = ingestor.sync(index)
     assert report.failures and report.indexed == 0
@@ -63,3 +64,84 @@ def test_container_configuration_is_local_single_worker_and_excludes_secrets():
     assert "FROM python:3.12-slim" in dockerfile and '\"--workers\", \"1\"' in dockerfile and "USER app" in dockerfile
     assert '\"127.0.0.1:8000:8000\"' in compose and ":ro" in compose
     for value in [".env", "**/*.pdf", "**/*.sqlite*", "**/qdrant", "**/.cache"]: assert value in ignored
+
+
+def active_state(index, directory):
+    import json
+    import hashlib
+    pdf = (directory / "paper.pdf").read_bytes()
+    metadata = json.loads((directory / ".drive-sources.json").read_text())
+    records, _ = index.client.scroll("docs", limit=100, with_payload=True)
+    versions = {r.payload["document_version"] for r in records}
+    assert versions == {hashlib.sha256(pdf).hexdigest()}
+    return pdf, metadata, {r.id for r in records}
+
+
+@pytest.mark.parametrize("failure_point", ["pdf_publication", "manifest_publication"])
+def test_publication_failure_restores_whole_active_state(recovery, monkeypatch, failure_point):
+    import src.drive as drive_module
+    ingestor, index, directory = recovery
+    before = active_state(index, directory)
+    ingestor.adapter.content = make_pdf("new replacement with a different result")
+    if failure_point == "pdf_publication":
+        original = drive_module.os.replace
+        def fail_candidate(source, destination):
+            if Path(source).name.startswith(".download-") and Path(destination).name == "paper.pdf":
+                raise OSError("private detail")
+            return original(source, destination)
+        monkeypatch.setattr(drive_module.os, "replace", fail_candidate)
+    else:
+        original = ingestor._write_manifest
+        calls = 0
+        def fail_once(current):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise OSError("private detail")
+            return original(current)
+        monkeypatch.setattr(ingestor, "_write_manifest", fail_once)
+    report = ingestor.sync(index)
+    assert report.failures and report.indexed == 0
+    assert active_state(index, directory) == before
+
+
+def test_post_commit_cleanup_failure_keeps_new_pdf_manifest_and_index(recovery, monkeypatch):
+    ingestor, index, directory = recovery
+    before = active_state(index, directory)
+    ingestor.adapter.content = make_pdf("new replacement with a different result")
+    original = Path.unlink
+    def fail_rollback_cleanup(path, *args, **kwargs):
+        if path.name.endswith(".rollback"):
+            raise OSError("cleanup unavailable")
+        return original(path, *args, **kwargs)
+    monkeypatch.setattr(Path, "unlink", fail_rollback_cleanup)
+    report = ingestor.sync(index)
+    assert report.indexed == 1 and not report.failures
+    assert active_state(index, directory) != before
+
+
+@pytest.mark.parametrize("failure_point", ["index_rollback", "filesystem_rollback"])
+def test_failed_rollback_exposes_recovery_code_without_manifest_rewrite(recovery, monkeypatch, failure_point):
+    ingestor, index, directory = recovery
+    old_manifest = (directory / ".drive-sources.json").read_bytes()
+    ingestor.adapter.content = make_pdf("new replacement with a different result")
+    calls = 0
+    if failure_point == "index_rollback":
+        original = index.client.upsert
+        def fail_upsert(*args, **kwargs):
+            original(*args, **kwargs)
+            raise RuntimeError("secret provider detail")
+        monkeypatch.setattr(index.client, "upsert", fail_upsert)
+    else:
+        def fail_manifest(current):
+            nonlocal calls
+            calls += 1
+            raise OSError("secret filesystem detail")
+        monkeypatch.setattr(ingestor, "_write_manifest", fail_manifest)
+    report = ingestor.sync(index)
+    assert report.failures[0]["code"] == "recovery_required"
+    assert "restore a consistent backup" in report.failures[0]["error"]
+    assert "secret" not in str(report.to_dict())
+    assert (directory / ".drive-sources.json").read_bytes() == old_manifest
+    if failure_point == "filesystem_rollback":
+        assert calls == 2  # Publication plus recovery, no final manifest write.

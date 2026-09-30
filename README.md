@@ -12,14 +12,16 @@ This is a **local, single-owner** package, not a public deployment. Docker build
 Docker Compose reads secrets at runtime from the untracked `.env`; secrets are not build arguments or image layers. The service-account credential is a read-only bind mount. Put approved local PDFs under `runtime/approved` (read-only in the container), and do not commit anything under `runtime`.
 
 ```bash
-cp .env.example .env
+if [ ! -f .env ]; then cp .env.example .env; fi
 mkdir -p runtime/{qdrant,sqlite,drive,approved,model-cache,credentials} backups
 chmod 700 runtime runtime/credentials backups
 # Linux bind mounts must be writable by the fixed, unprivileged container UID:
+# Linux only (Docker Desktop on macOS normally handles bind-mount ownership):
 sudo chown -R 10001:10001 runtime/{qdrant,sqlite,drive,model-cache}
 # Set OPENAI_API_KEY, API_BEARER_TOKEN, GOOGLE_DRIVE_FOLDER_ID in .env.
 # Set this host path in .env if the default below is not used:
-printf '%s\n' 'GOOGLE_SERVICE_ACCOUNT_HOST_FILE=./runtime/credentials/google-service-account.json' >> .env
+# Edit the existing .env once; do not append duplicate settings.
+# GOOGLE_SERVICE_ACCOUNT_HOST_FILE=/absolute/path/to/your/existing/key.json
 docker compose config --quiet
 docker compose build
 docker compose up -d --wait
@@ -56,22 +58,25 @@ tar --list --file "backups/document-qa-$stamp.tgz"
 # Restore: choose BACKUP explicitly; existing state is retained for rollback.
 export BACKUP=backups/document-qa-YYYYMMDDTHHMMSSZ.tgz
 docker compose stop
-mv runtime "runtime.before-restore-$(date -u +%Y%m%dT%H%M%SZ)"
-mkdir runtime
+mv runtime "backups/runtime-before-restore-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -m 700 runtime
 tar --extract --gzip --file "$BACKUP"
 mkdir -p runtime/model-cache runtime/credentials
+chmod 700 runtime/credentials
+# Linux only: restore writable-directory ownership before starting.
+# sudo chown -R 10001:10001 runtime/{qdrant,sqlite,drive,model-cache}
 # Restore/re-point the credential separately; it is intentionally not in backups.
 docker compose up -d --wait
 curl --fail http://127.0.0.1:8000/health
 ```
 
-For an upgrade, take the consistent backup above, fetch/checkout the intended revision, run `docker compose build --pull`, then `docker compose up -d --wait`. Verify health and acceptance before deleting the previous image or `runtime.before-restore-*`. To roll back, stop, checkout the prior revision, restore the matching whole-state archive, rebuild, and start. Never combine storage directories from different backup timestamps.
+For an upgrade, take the consistent backup above, fetch/checkout the intended revision, run `docker compose build --pull`, then `docker compose up -d --wait`. Verify health and acceptance before deleting the previous image or `the saved pre-restore directory`. To roll back, stop, checkout the prior revision, restore the matching whole-state archive, rebuild, and start. Never combine storage directories from different backup timestamps.
 
 ### Replacement recovery guarantees
 
 Drive replacements are downloaded and PDF-validated in a temporary file, then parsed and embedded before any live state changes. The index retains the prior points with vectors while the new version is written. Failure during embedding, index upsert, obsolete-version cleanup, PDF publication, or manifest publication triggers removal of the candidate version and restoration of the old points; the prior PDF and source metadata remain active. API locking prevents readers from observing intermediate steps. Download failures never touch live state. Thus a handled failure returns the last usable PDF, metadata, and searchable version rather than intentionally publishing mixed versions.
 
-Limits remain: local Qdrant has no cross-filesystem transaction. A process/host crash at an exact commit boundary, disk exhaustion during rollback, or a second Qdrant failure during rollback can require restoring the consistent backup; the error explicitly says so. This design assumes one healthy local filesystem, one process, and operator-enforced exclusive storage ownership. Missing remote files continue to be reported and retained rather than automatically deleted.
+Limits remain: local Qdrant has no cross-filesystem transaction. A process/host crash at an exact commit boundary, disk exhaustion during rollback, or a second Qdrant failure during rollback can require restoring the consistent backup; the ingestion result includes `code: recovery_required` and instructs the owner to stop ingestion and restore a consistent backup. Ingestion stops without rewriting the manifest after this outcome. A failure to remove a rollback file after successful publication is logged as deferred housekeeping and does not undo the committed index. This design assumes one healthy local filesystem, one process, and operator-enforced exclusive storage ownership. Missing remote files continue to be reported and retained rather than automatically deleted.
 
 ### Verification and explicit opt-in acceptance
 
@@ -239,3 +244,7 @@ These results establish **PASS for the exercised single-owner API/Drive/browser 
 The chunk fix validates complete decoded embedding inputs, shrinks windows to fit, and ensures overlap cannot prevent progress. Ten focused ingestion/chunk/index tests and compilation passed in the review environment. The available reconstructed regression suite reported 62 passed, 6 skipped; this is not a complete dependency-enabled Phase 4 verification.
 
 The earlier Phase 4 replacement limitation is addressed by the Phase 5 coordinated rollback path described above. Cross-filesystem crash consistency and rollback failure remain documented limits; public deployment is out of scope.
+
+### Phase 5 review fixes — acceptance still PARTIAL
+
+Review fixes preserve existing `.env` settings, use portable Docker build directory creation, document restore ownership, preserve sanitized `recovery_required` outcomes, and prevent post-publication housekeeping failures from rolling back only the index. Tests cover PDF/manifest publication failures, post-commit cleanup failure, and failed filesystem/index rollback. In the review environment, focused Drive/recovery tests passed (13 passed), the available regression suite passed (71 passed, 6 skipped), and compilation passed. FastAPI was unavailable in that environment, so its module and opt-in integrations were skipped. Docker build/start, real API/Drive acceptance, recreation persistence, and backup/restore remain NOT RUN for Phase 5. These results do not constitute complete dependency-enabled or Docker acceptance.

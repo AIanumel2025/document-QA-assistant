@@ -8,6 +8,7 @@ from typing import Callable
 from qdrant_client import QdrantClient
 from qdrant_client.http import models
 
+from .recovery import RecoveryRequiredError
 from .config import Settings
 from .embed import EmbeddingModel, chunk_page
 from .ingest import discover_pdfs, parse_pdf
@@ -167,7 +168,7 @@ class PersistentIndex:
             try:
                 restore()
             except Exception as rollback_error:
-                raise RuntimeError("replacement failed and index rollback also failed; restore from backup") from rollback_error
+                raise RecoveryRequiredError("replacement failed and index rollback also failed; restore from backup") from rollback_error
             raise
         return len(new_points)
 
