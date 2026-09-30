@@ -13,6 +13,8 @@ from .generate import OpenAIModelAdapter
 from .pipeline import AnswerPipeline
 from .evaluate import evaluate_cases, load_cases
 from .schemas import AnswerResult, ResultStatus
+from .conversation import ConversationService, ConversationStore
+from .resolve import OpenAIFollowUpResolver
 
 
 def parser() -> argparse.ArgumentParser:
@@ -27,6 +29,17 @@ def parser() -> argparse.ArgumentParser:
     ask.add_argument("question")
     ask.add_argument("--top-k", type=int, default=5)
     ask.add_argument("--json", action="store_true", help="emit the machine-readable result")
+    ask.add_argument("--conversation-id", help="persist and resolve follow-ups in this explicit scope")
+    history = commands.add_parser("conversation-history", help="show ordered turns in one conversation")
+    history.add_argument("conversation_id")
+    history.add_argument("--json", action="store_true")
+    unresolved = commands.add_parser("unresolved-list", help="list durable unresolved questions")
+    unresolved.add_argument("--all", action="store_true", help="include resolved records")
+    unresolved.add_argument("--json", action="store_true")
+    retry = commands.add_parser("unresolved-retry", help="retry one unresolved question against the current index")
+    retry.add_argument("unresolved_id", type=int)
+    retry.add_argument("--json", action="store_true")
+    retry.add_argument("--top-k", type=int, default=5)
     evaluate = commands.add_parser("evaluate", help="run labelled live acceptance cases")
     evaluate.add_argument("--cases", type=Path, default=Path("docs/evaluation-fixtures.json"))
     evaluate.add_argument("--top-k", type=int, default=5)
@@ -36,6 +49,7 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     resource = None
+    store = None
     try:
         settings = get_settings()
         if args.command == "index":
@@ -45,6 +59,20 @@ def main(argv: list[str] | None = None) -> int:
             report = resource.index_directory()
             print(json.dumps({**asdict(report), "partial": report.partial}, indent=2, default=str))
             return 1 if report.failures else 0
+        if args.command in {"conversation-history", "unresolved-list"}:
+            store = ConversationStore(settings.conversation_db_path)
+            if args.command == "conversation-history":
+                rows = [vars(turn) for turn in store.history(args.conversation_id)]
+            else:
+                rows = store.list_unresolved(args.all)
+            if args.json:
+                print(json.dumps(rows, indent=2))
+            elif rows:
+                for row in rows:
+                    print(f"{row.get('id')}\t{row.get('status')}\t{row.get('original_question')}")
+            else:
+                print("No records.")
+            return 0
         if args.command != "search":
             model = OpenAIModelAdapter(settings.openai_api_key, settings.llm_model,
                                        settings.llm_timeout, settings.llm_max_output_tokens)
@@ -54,15 +82,29 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         pipeline = AnswerPipeline(resource, model, args.top_k)
         if args.command == "ask":
-            result = pipeline.ask(args.question)
+            if args.conversation_id:
+                store = ConversationStore(settings.conversation_db_path)
+                service = ConversationService(store, OpenAIFollowUpResolver(model), pipeline.ask)
+                result = service.ask(args.conversation_id, args.question)
+            else:
+                result = pipeline.ask(args.question)
+            print(json.dumps(result.to_dict(), indent=2) if args.json else
+                  (result.answer if result.status not in {ResultStatus.ERROR, ResultStatus.CLARIFICATION_REQUIRED}
+                   else (f"error: {result.error}" if result.status is ResultStatus.ERROR
+                         else "clarification required: ambiguous reference")))
+            return {"answered": 0, "abstained": 1, "error": 2, "clarification_required": 3}[result.status.value]
+        if args.command == "unresolved-retry":
+            store = ConversationStore(settings.conversation_db_path)
+            service = ConversationService(store, OpenAIFollowUpResolver(model), pipeline.ask)
+            result = service.retry(args.unresolved_id)
             print(json.dumps(result.to_dict(), indent=2) if args.json else
                   (result.answer if result.status is not ResultStatus.ERROR else f"error: {result.error}"))
-            return {"answered": 0, "abstained": 1, "error": 2}[result.status.value]
+            return {"answered": 0, "abstained": 1, "error": 2, "clarification_required": 3}[result.status.value]
         report = evaluate_cases(load_cases(args.cases), pipeline.ask)
         print(json.dumps(report, indent=2))
         return 0 if report["all_passed"] else 1
     except (RuntimeError, ValueError, OSError) as exc:
-        if args.command == "ask" and args.json:
+        if args.command in {"ask", "unresolved-retry"} and args.json:
             result = AnswerResult(ResultStatus.ERROR, error=str(exc))
             print(json.dumps(result.to_dict(), indent=2))
         else:
@@ -71,8 +113,9 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if resource is not None:
             resource.close()
+        if store is not None:
+            store.close()
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

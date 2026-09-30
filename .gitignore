@@ -8,5 +8,5 @@ venv/
 data/raw/
 data/chunks/
 data/qdrant/
+data/*.sqlite3
 *.log
-

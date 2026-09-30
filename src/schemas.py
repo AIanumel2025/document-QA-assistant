@@ -10,6 +10,7 @@ class ResultStatus(str, Enum):
     ANSWERED = "answered"
     ABSTAINED = "abstained"
     ERROR = "error"
+    CLARIFICATION_REQUIRED = "clarification_required"
 
 
 class SupportStatus(str, Enum):
@@ -92,4 +93,3 @@ class AnswerResult:
                 for claim, citations in zip(self.claims, self.citations)
             ]
         return result
-

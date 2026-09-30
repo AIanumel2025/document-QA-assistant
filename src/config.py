@@ -19,6 +19,7 @@ class Settings:
     llm_model: str = "gpt-4o-mini"
     llm_timeout: float = 30.0
     llm_max_output_tokens: int = 1200
+    conversation_db_path: Path = Path("data/conversations.sqlite3")
 
     def validate(self) -> "Settings":
         if self.chunk_size < 8:
@@ -50,4 +51,5 @@ def get_settings(env_file: Path | None = None) -> Settings:
         llm_model=os.getenv("LLM_MODEL", "gpt-4o-mini"),
         llm_timeout=float(os.getenv("LLM_TIMEOUT_SECONDS", "30")),
         llm_max_output_tokens=int(os.getenv("LLM_MAX_OUTPUT_TOKENS", "1200")),
+        conversation_db_path=Path(os.getenv("CONVERSATION_DB_PATH", "data/conversations.sqlite3")).resolve(),
     ).validate()

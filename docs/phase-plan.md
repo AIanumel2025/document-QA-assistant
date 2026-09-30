@@ -22,9 +22,19 @@ Verification on 30 September 2026: the original cloud proxy blocked installation
 
 Post-review changes tighten schema/type checks, handle refusals and incomplete responses, preserve JSON operational errors, expose safe provider codes and per-case diagnostics, and load `.env` in live acceptance. The user verified review-fix commit `3990573` locally on macOS/Python 3.12.14 on 30 September 2026: **44 default tests passed, 2 skipped**; the live Phase 2 test passed (**1 passed, 45 deselected**, 19.04 seconds), confirming all five acceptance cases. Phase 2 is PASS for this defined synthetic scope; reliability on arbitrary research collections remains to be evaluated.
 
-## Phase 3 — conversation history and unresolved questions
+## Phase 3 — conversation history and unresolved questions — PASS (deterministic scope)
 
-Add scoped conversation state, follow-up resolution, Slack delivery, and durable handling of unresolved questions.
+Implemented:
+
+- Environment-configured SQLite storage for explicit conversation scopes, ordered original/resolved questions, validated results/citations, abstention reasons, and UTC timestamps.
+- Injectable reference resolution with strictly validated structured live-model output, an untrusted-history boundary, and a machine-readable clarification outcome rather than ambiguous guessing.
+- Re-entry of every resolved question through approved-document retrieval and the complete Phase 2 citation/support policy; stored answers never serve as factual evidence.
+- Durable unresolved records and append-only attempt history. Evidence abstentions open/reuse records, repeat abstentions stay open, supported retries resolve them, and operational failures preserve prior state.
+- Stateless and conversation-aware `ask`, history and unresolved list/retry CLI commands, JSON/readable output, documented exit codes, and reliable SQLite/Qdrant cleanup.
+- An injectable delivery protocol and previewable Slack-shaped answer/unresolved payload, without credentials or network delivery.
+- Deterministic persistence/isolation/follow-up/clarification/trust/retry/CLI tests and an opt-in paid synthetic-PDF Phase 3 acceptance test.
+
+The conversation ID is a caller-selected scope and is not authentication or multi-user access control. Live Slack delivery and authenticated isolation remain deferred. The Phase 3 live test must be reported separately from the deterministic suite.
 
 ## Phase 4 — API, approved Drive folder, and chosen interface
 
