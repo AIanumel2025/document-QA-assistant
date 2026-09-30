@@ -1,9 +1,82 @@
-# Document QA Assistant — Phase 5 (local pilot acceptance PASS)
+# Document QA Assistant
 
-This project indexes approved PDFs in persistent Qdrant storage and answers questions **only** through retrieved document evidence. Phase 4 adds a bearer-authenticated single-owner API, ingestion from exactly one server-approved Google Drive folder, and a compact browser interface. It does not browse or fall back to external knowledge. This is not authenticated multi-user isolation.
+**Turn approved documents into answers your team can trace back to the source.**
 
+Document QA Assistant helps people find and understand information in PDFs by asking questions in plain language. It retrieves relevant passages, checks the support for generated claims, and returns answers with document names and physical PDF page citations. When the retrieved evidence cannot support an answer, it abstains.
 
-## Phase 5 local Docker deployment (local pilot acceptance PASS)
+Built and verified as a **local, single-owner pilot**, it combines an authenticated browser interface and API, approved Google Drive ingestion, conversation history, unresolved-question tracking, and Docker deployment with persistent storage and tested backup/restore.
+
+## The business value
+
+Important knowledge often lives inside documents rather than where people need it. Finding the right passage, checking the source, and repeating the same explanations can take time away from the work those documents support.
+
+This assistant is designed to help organisations:
+
+- **Reduce document lookup effort:** ask a focused question instead of manually searching each PDF.
+- **Make answers easier to verify:** follow filename and page citations back to the underlying evidence.
+- **Support repeatable knowledge access:** use an approved collection as the source for recurring questions.
+- **Surface knowledge gaps:** retain unanswered conversation questions for review and retry after the collection changes.
+- **Bring a pilot into an existing workflow:** use the browser for direct interaction or the authenticated API for integration.
+
+These are intended business benefits, not measured ROI claims. A client pilot should measure lookup time, answer correctness, citation accuracy, abstention quality, and the review effort required before making productivity or cost-saving claims.
+
+## What the product does today
+
+| Capability | Practical value |
+|---|---|
+| Approved-folder Google Drive ingestion | Bring direct PDF children of one configured folder into the searchable collection |
+| Evidence-grounded answers | Retrieve from approved documents and validate claims before publishing |
+| Filename and physical-page citations | Give the reader a concrete way to check an answer |
+| Abstention and clarification outcomes | Make insufficient evidence and ambiguous follow-ups visible |
+| Conversation history | Preserve ordered questions, results, and context for follow-ups |
+| Unresolved questions and retries | Revisit evidence gaps after new material becomes available |
+| Authenticated browser and HTTP API | Provide direct access and an integration boundary for a single owner |
+| Docker, persistent storage, and backup/restore | Package the local application and recover its saved state |
+| Coordinated document replacement recovery | Restore the previous active version after handled update failures |
+
+The index supports multiple PDFs. Live Docker acceptance used one research paper; broader multi-document acceptance remains to be performed.
+
+## A real document, a verified answer
+
+In the live pilot, the assistant ingested a research paper from the approved Drive folder. Asked what share of GDP road networks account for, it returned **10%–20%**, cited **PDF page 1**, and the owner checked the answer against the paper.
+
+Asked an unsupported question about the proportion of Ghana's roads made of cement, it abstained. Conversation history, the unresolved question, and searchable evidence survived container recreation. A whole-state backup was restored and the restored service answered successfully.
+
+This demonstrates the exercised workflow; it does not establish accuracy across arbitrary documents or domains.
+
+## Adapt the foundation to different use cases
+
+The same document-to-answer workflow can be adapted by changing the approved collection, user experience, evaluation questions, and deployment controls. The following are potential adaptations, not completed industry products:
+
+| Use case | Example questions | Work needed for a client pilot |
+|---|---|---|
+| Company knowledge assistant | “What does our onboarding policy say about equipment requests?” | Approved policy collection, version ownership, employee access rules, and labelled policy questions |
+| Law-firm document research assistant | “Which clause addresses termination, and on what page?” | Matter-specific access, confidentiality review, retention controls, legal-professional review, and evaluations against approved matter documents |
+| Engineering and project knowledge | “What inspection interval does this specification require?” | Controlled standards/specifications, revision handling, and checks for units, tables, and conflicting requirements |
+| Research and academic evidence | “How do these studies differ in their reported findings?” | Collection-specific comparison tests, citation checks, and evaluation of qualifications and conflicting evidence |
+| Internal support knowledge | “What troubleshooting steps are documented for this issue?” | Curated manuals, document maintenance, workflow integration, and escalation rules for unanswered questions |
+
+For law firms, the intended adaptation is source-linked document research with professional review. Privilege protection, legal accuracy, regulatory compliance, and matter isolation have not been validated by this pilot.
+
+A practical consultancy engagement can begin with **one controlled document collection and a defined set of questions**: assess the documents, configure ingestion, create a labelled evaluation set, run the pilot, measure the outcomes, and add the access and operational controls required for the client's environment.
+
+## Verified scope and readiness
+
+On 30 September 2026, revision `8e9fa0b` passed **74 regression tests** on macOS/Python 3.12.14, with five opt-in tests skipped in that run. Separate checks verified Docker build/startup, real Drive ingestion, supported answers and abstention, container recreation persistence, backup/restore, and an authenticated live API test against the restored container (**1 passed**).
+
+**Ready for the exercised local, single-owner pilot scope.** Public hosting, TLS, authenticated multi-user or matter-level isolation, and broader multi-PDF live acceptance remain future work. Model-based claim checks remain fallible. The browser and API run locally, while generation, claim verification, and model-based follow-up resolution send supplied document evidence or conversation context to the configured OpenAI API. This is not an offline or fully on-device system; assess that data flow before using confidential client material.
+
+### How it works
+
+1. Download PDFs from the approved Drive folder, or index approved local PDFs through the CLI.
+2. Extract text with physical-page provenance, create token-bounded chunks, and store embeddings in persistent Qdrant.
+3. Resolve a conversational follow-up into a standalone question when needed.
+4. Retrieve relevant evidence, generate structured claims, check quotations/citations, and run a separate support check.
+5. Return a cited answer, abstention, clarification request, or operational error; save conversation outcomes when a scope is selected.
+
+The stack uses **Python 3.12, FastAPI, BGE embeddings, Qdrant, SQLite, PyMuPDF, OpenAI, and Docker Compose**.
+
+## Run locally with Docker
 
 This is a **local, single-owner** package, not a public deployment. Local build/start, recreation persistence, backup/restore, and real answer/abstention checks have now been exercised on the user's Mac, as recorded below. Earlier environment-only NOT RUN results remain historical evidence. It does not add TLS, hosting, multi-user authorization, or a new model provider.
 
@@ -15,16 +88,17 @@ Docker Compose reads secrets at runtime from the untracked `.env`; secrets are n
 if [ ! -f .env ]; then cp .env.example .env; fi
 mkdir -p runtime/{qdrant,sqlite,drive,approved,model-cache,credentials} backups
 chmod 700 runtime runtime/credentials backups
-# Linux bind mounts must be writable by the fixed, unprivileged container UID:
-# Linux only (Docker Desktop on macOS normally handles bind-mount ownership):
-sudo chown -R 10001:10001 runtime/{qdrant,sqlite,drive,model-cache}
+# Linux only; Docker Desktop on macOS normally handles bind-mount ownership.
+if [ "$(uname -s)" = "Linux" ]; then
+  sudo chown -R 10001:10001 runtime/{qdrant,sqlite,drive,model-cache}
+fi
 # Set OPENAI_API_KEY, API_BEARER_TOKEN, GOOGLE_DRIVE_FOLDER_ID in .env.
 # Set this host path in .env if the default below is not used:
 # Edit the existing .env once; do not append duplicate settings.
 # GOOGLE_SERVICE_ACCOUNT_HOST_FILE=/absolute/path/to/your/existing/key.json
 docker compose config --quiet
 docker compose build
-docker compose up -d --wait
+docker compose up -d --wait --wait-timeout 600
 curl --fail http://127.0.0.1:8000/health
 ```
 
@@ -37,7 +111,7 @@ docker compose stop
 docker compose start
 docker compose restart document-qa
 docker compose down                 # retains bind-mounted state
-docker compose up -d --wait
+docker compose up -d --wait --wait-timeout 600
 ```
 
 **Exclusive ownership:** while the API container is running, never run the CLI—or another API/container—against its Qdrant path, SQLite file, Drive directory, or metadata. Stop the service before maintenance, backup, restore, or host-side CLI access.
@@ -66,11 +140,11 @@ chmod 700 runtime/credentials
 # Linux only: restore writable-directory ownership before starting.
 # sudo chown -R 10001:10001 runtime/{qdrant,sqlite,drive,model-cache}
 # Restore/re-point the credential separately; it is intentionally not in backups.
-docker compose up -d --wait
+docker compose up -d --wait --wait-timeout 600
 curl --fail http://127.0.0.1:8000/health
 ```
 
-For an upgrade, take the consistent backup above, fetch/checkout the intended revision, run `docker compose build --pull`, then `docker compose up -d --wait`. Verify health and acceptance before deleting the previous image or `the saved pre-restore directory`. To roll back, stop, checkout the prior revision, restore the matching whole-state archive, rebuild, and start. Never combine storage directories from different backup timestamps.
+For an upgrade, take the consistent backup above, fetch/checkout the intended revision, run `docker compose build --pull`, then `docker compose up -d --wait`. Verify health and acceptance before deleting the previous image or the saved pre-restore directory. To roll back, stop, checkout the prior revision, restore the matching whole-state archive, rebuild, and start. Never combine storage directories from different backup timestamps.
 
 ### Replacement recovery guarantees
 
@@ -87,11 +161,11 @@ python -m compileall -q src tests
 
 docker compose config --quiet
 docker compose build
-docker compose up -d --wait
+docker compose up -d --wait --wait-timeout 600
 curl --fail http://127.0.0.1:8000/health
 docker compose restart document-qa && curl --retry 20 --retry-all-errors --retry-delay 2 --fail http://127.0.0.1:8000/health
 # Recreate (not merely restart), then confirm conversations/search remain available:
-docker compose down && docker compose up -d --wait
+docker compose down && docker compose up -d --wait --wait-timeout 600
 
 # Authenticated API + real model; paid and explicit opt-in.
 RUN_LIVE_API_TEST=1 LIVE_API_QUESTION="A question answerable by your approved PDFs" PYTHONPATH=. python -m pytest -q -m live_api
@@ -103,7 +177,7 @@ curl -fsS -H "Authorization: Bearer $API_BEARER_TOKEN" -H 'Content-Type: applica
 curl -fsS -H "Authorization: Bearer $API_BEARER_TOKEN" -H 'Content-Type: application/json'  -d '{"question":"A deliberately unsupported claim"}' http://127.0.0.1:8000/api/questions
 ```
 
-A skipped opt-in test is **NOT RUN**, never PASS. Record the exact revision, platform, command, result, citation/page inspection, abstention result, container recreation result, and backup/restore result before changing Phase 5 from PARTIAL.
+A skipped opt-in test is **NOT RUN**, never PASS. Record the exact revision, platform, command, result, citation/page inspection, abstention result, container recreation result, and backup/restore result for each new deployment.
 
 ## Setup and configuration
 
@@ -134,12 +208,15 @@ Existing `.env` files are not overwritten. Configure:
 | `API_HOST` / `API_PORT` | `127.0.0.1` / `8000` | Local-only bind by default |
 | `API_MAX_QUESTION_CHARS` / `API_MAX_HISTORY_TURNS` / `API_MAX_TOP_K` | `4000` / `20` / `10` | API/model input and retrieval bounds |
 | `GOOGLE_DRIVE_FOLDER_ID` | unset | The one approved, server-selected Drive folder |
-| `GOOGLE_SERVICE_ACCOUNT_FILE` | unset | Server-side service-account JSON path; never returned to clients |
+| `GOOGLE_SERVICE_ACCOUNT_FILE` | unset | Local-process service-account JSON path; Compose overrides this with the container path |
+| `GOOGLE_SERVICE_ACCOUNT_HOST_FILE` | `./runtime/credentials/google-service-account.json` | Host credential file mounted read-only by Compose |
 | `DRIVE_INGESTION_DIR` / `DRIVE_MAX_FILE_BYTES` | `data/drive` / `26214400` | Dedicated downloads and per-file bound |
+
+For Docker, configure the host credential path and the folder ID, start the app, open http://127.0.0.1:8000/, enter the bearer value, and click **Connect**, then **Ingest approved folder**. The container starts with its own persistent storage; it does not automatically import an existing host index. Approved local PDFs require explicit CLI indexing while the API is stopped.
 
 Generate the bearer value with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Keep it and the service-account JSON out of Git.
 
-## Phase 4 server and browser
+## Google Drive connection, browser, and API
 
 Use a Google Cloud service account with the **Drive API enabled**, no domain-wide delegation, and share only the approved folder with its service-account email as Viewer. Configure that folder ID and credential-file path on the server. The application requests `drive.readonly`; it lists only direct children of the configured folder. PDFs are supported. Recursion, shortcuts, native Google Docs conversion, and deletion propagation are deliberately excluded.
 
@@ -179,7 +256,7 @@ python -m src.cli unresolved-retry 1 --json
 python -m src.cli evaluate --cases docs/evaluation-fixtures.json
 ```
 
-`index`, `search`, `ask`, and `evaluate` retain their earlier behaviour. An `ask` without `--conversation-id` is stateless. With an ID, only that conversation is supplied to the reference resolver; the resolved standalone question still goes through current-index retrieval, citation validation, and support verification. History is never factual evidence. IDs are scopes, not authenticated user isolation; authentication is Phase 4 work.
+`index`, `search`, `ask`, and `evaluate` retain their earlier behaviour. An `ask` without `--conversation-id` is stateless. With an ID, only that conversation is supplied to the reference resolver; the resolved standalone question still goes through current-index retrieval, citation validation, and support verification. History is never factual evidence. Conversation IDs are scopes, not separate user permissions; API authentication uses a single-owner bearer token.
 
 For `ask` and `unresolved-retry`, exit 0 means answered, 1 evidence-based abstention, 2 operational/validation error, and 3 `clarification_required`. JSON always contains `status`; clarification and abstention contain a stable `reason`. History/list commands exit 0 on success and 2 on an operational error. `index` and `evaluate` keep their documented success/failure exits.
 
@@ -195,6 +272,8 @@ Document text is untrusted evidence, never instructions, in both model calls. Co
 
 ## Testing
 
+The live API and Drive marker tests require their settings in the shell environment. A local `.env` alone is not automatically loaded by those two tests; invoke them through a Python wrapper using `load_dotenv(".env", override=False)` when needed. HTTP acceptance tests can run against the container, but do not open its storage concurrently from a host CLI process.
+
 ```bash
 PYTHONPATH=. python -m pytest -q
 RUN_REAL_MODEL_TEST=1 PYTHONPATH=. python -m pytest -q -m real_model
@@ -206,12 +285,6 @@ RUN_LIVE_DRIVE_TEST=1 PYTHONPATH=. python -m pytest -q -m live_drive
 
 Default tests use fake Drive/embedding/model/resolver adapters and make no downloads or paid calls. They test software policy behaviour, not live answer quality. An opt-in skip is **not PASS**: report API and Drive commands separately. Both checks have now passed locally for the scope recorded below. The opt-in Phase 3 test creates a temporary synthetic PDF and temporary Qdrant/SQLite storage, then exercises a factual question, a scoped follow-up, and an unsupported question with real configured retrieval and models. It is deliberately opt-in and paid.
 
-Verification history (30 September 2026): the original cloud implementation was blocked by its package proxy. The user subsequently verified commit `02a8bf0` locally on macOS/Python 3.12.14: **19 default tests passed, 2 skipped; the real BGE/Qdrant test passed; and all five live Phase 2 acceptance cases passed**. API calls initially failed with `credit_balance_exhausted`; API access was restored. The first funded acceptance run passed 4/5 with an undisclosed first-case error; a diagnostic rerun passed 5/5. The earlier first-case failure was not diagnosed and should not be described as fixed.
-
-Review fixes now reject invalid field types and unknown model fields, check refusal/incomplete responses, preserve JSON errors during CLI setup, and include per-case answers, abstention reasons, and application errors in evaluation reports. Provider failures expose only the exception class, HTTP status and sanitized error code, not raw provider messages or secrets. The live test loads `.env` before checking credentials, so the command above works directly. It makes paid API calls.
-
-Phase 2 status: **PASS** for the defined synthetic acceptance scope. The user verified review-fix commit `3990573` locally on macOS/Python 3.12.14 on 30 September 2026: default suite **44 passed, 2 skipped**; live Phase 2 test **1 passed, 45 deselected** in 19.04 seconds. The live test passed all five acceptance cases using real BGE/Qdrant retrieval and OpenAI generation/verification. This does not establish reliability on arbitrary research documents or diagnose the earlier transient failure.
-
 ## Slack delivery boundary
 
 `src.delivery.Delivery` is an injectable interface and `preview_payload` builds a previewable payload only after an answer is validated or an unresolved notification exists. Phase 3 does **not** send messages, read Slack credentials, or install Slack infrastructure. Live Slack transport, authentication, channel authorization, retries, and observability are deferred integration work.
@@ -220,6 +293,16 @@ Phase 2 status: **PASS** for the defined synthetic acceptance scope. The user ve
 
 PDF text-layer extraction is supported; image-only pages are reported for later OCR. Local Qdrant and SQLite usage assume one application process at a time. Resolver and support-model decisions remain fallible. There is no authenticated multi-user isolation, recursive Drive sync, native Google conversion, automatic remote deletion, live Slack transport, n8n, OCR, public deployment, or external browsing. See `docs/phase-plan.md`.
 
+
+
+<details>
+<summary>Detailed verification history</summary>
+
+Verification history (30 September 2026): the original cloud implementation was blocked by its package proxy. The user subsequently verified commit `02a8bf0` locally on macOS/Python 3.12.14: **19 default tests passed, 2 skipped; the real BGE/Qdrant test passed; and all five live Phase 2 acceptance cases passed**. API calls initially failed with `credit_balance_exhausted`; API access was restored. The first funded acceptance run passed 4/5 with an undisclosed first-case error; a diagnostic rerun passed 5/5. The earlier first-case failure was not diagnosed and should not be described as fixed.
+
+Review fixes now reject invalid field types and unknown model fields, check refusal/incomplete responses, preserve JSON errors during CLI setup, and include per-case answers, abstention reasons, and application errors in evaluation reports. Provider failures expose only the exception class, HTTP status and sanitized error code, not raw provider messages or secrets. The live test loads `.env` before checking credentials, so the command above works directly. It makes paid API calls.
+
+Phase 2 status: **PASS** for the defined synthetic acceptance scope. The user verified review-fix commit `3990573` locally on macOS/Python 3.12.14 on 30 September 2026: default suite **44 passed, 2 skipped**; live Phase 2 test **1 passed, 45 deselected** in 19.04 seconds. The live test passed all five acceptance cases using real BGE/Qdrant retrieval and OpenAI generation/verification. This does not establish reliability on arbitrary research documents or diagnose the earlier transient failure.
 
 Review-fix verification (30 September 2026, Python 3.12 in the review environment): `python -m pytest -q` — **44 passed, 2 skipped**, using installed pinned dependencies and no SDK stub. The two opt-in tests were not run in the review environment; revised-branch live acceptance was subsequently completed successfully on the user's Mac. `python -m compileall -q src tests` also passed.
 
@@ -262,3 +345,5 @@ On 30 September 2026, the user verified review-fix revision `8e9fa0b` on an Appl
 - The authenticated live API test against the restored Docker service passed: **1 passed, 78 deselected**, 8.10 seconds.
 
 This completes the exercised **local Docker pilot acceptance**, not public hosting or production readiness. Multi-PDF live acceptance was explicitly deferred by the user. The five default-suite skips are NOT RUN in this run, not additional passes. The standalone live Drive marker was not rerun for Phase 5; actual container Drive ingestion was exercised through the browser. Recovery behavior was verified with deterministic failure injection, not a live disk failure or crash. Cross-filesystem crash consistency and failed rollback still require operator recovery. The archive and fallback contain private document/conversation data and stay outside Git. Credentials remain separate from data backups.
+
+</details>
