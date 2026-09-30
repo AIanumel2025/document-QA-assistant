@@ -1,0 +1,7 @@
+[
+  {"name":"known-outcome-1","question":"What primary outcome did study alpha report?","expected_status":"answered","expected_facts":["12 percent"],"expected_sources":[{"source_file":"study-alpha.pdf","page_number":2}]},
+  {"name":"known-population-2","question":"Who participated in study beta?","expected_status":"answered","expected_facts":["120 adults"],"expected_sources":[{"source_file":"study-beta.pdf","page_number":1}]},
+  {"name":"known-limitation-3","question":"What limitation did study gamma report?","expected_status":"answered","expected_facts":["six months"],"expected_sources":[{"source_file":"study-gamma.pdf","page_number":4}]},
+  {"name":"unsupported","question":"What did the collection report about lunar agriculture?","expected_status":"abstained","expected_facts":[],"expected_sources":[]},
+  {"name":"contrasting-comparison","question":"Compare the treatment findings in studies alpha and beta.","expected_status":"answered","expected_facts":["improved","no significant difference"],"expected_sources":[{"source_file":"study-alpha.pdf","page_number":2},{"source_file":"study-beta.pdf","page_number":3}]}
+]

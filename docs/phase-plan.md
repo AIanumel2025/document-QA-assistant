@@ -1,53 +1,38 @@
 # Delivery phase plan
 
-## Phase 1 — reliable ingestion and persistent retrieval - PASS
+## Phase 1 — reliable ingestion and persistent retrieval — PASS
 
+Phase 1 preserves approved-directory discovery, physical-page provenance, versioned deterministic point IDs, token-aware BGE embeddings, persistent Qdrant retrieval, idempotence, obsolete-version cleanup, and visible parsing/OCR diagnostics. It was verified on macOS/Python 3.12.14: 8 automated tests passed, the opt-in BGE/Qdrant test passed, and separate-process indexing/retrieval checks passed.
+
+## Phase 2 — cited research answers and abstention — PASS
 
 Implemented:
 
-- Approved-directory PDF discovery and path enforcement.
-- SHA-256 document versions plus filename, relative source identity, title, and one-based physical-page provenance.
-- Visible blank-page, OCR-needed, no-text, parsing, embedding, and indexing diagnostics.
-- BGE-tokenizer-aware chunks that include title metadata and special tokens in their limit.
-- Passage embeddings without the retrieval instruction; instructed query embeddings.
-- Deterministic location/version/page/chunk UUID point IDs.
-- Persistent local Qdrant writes, idempotent re-indexing, and old-version cleanup after successful replacement.
-- Restart-safe evidence retrieval and CLI workflows.
+- Typed evidence, claim, resolved-citation, support, and final-result contracts.
+- Injectable structured generation/verification adapters and pinned-SDK-compatible OpenAI implementation (`gpt-4o-mini` by default).
+- Flat retriever-hit conversion, application-assigned evidence IDs, strict local response validation, stored-provenance citation resolution, and narrowly documented whitespace-only quote normalisation.
+- A separate per-claim support decision; unsupported/uncertain claims cause machine-readable abstention and are never published.
+- Explicit answered/abstained/error outcomes, bounded provider retries/output/time, untrusted-document boundaries, and resource-safe CLI workflows.
+- Short factual answers and compact, separately cited comparisons through one policy path.
+- Runnable five-case labelled evaluator with per-case failures, deterministic fake-adapter coverage, and an opt-in end-to-end BGE/Qdrant/OpenAI test.
 
-The project targets Python 3.12. Phase 1 was verified locally
-on macOS using Python 3.12.14 on 30 September 2026.
+The model support check is fallible and is not a zero-hallucination guarantee. Retrieval similarity is not treated as a probability or proof. An abstention means retrieved evidence did not support an answer, not that the fact is absent throughout the collection.
 
-Verification results:
-- Automated suite: 8 passed, 1 skipped. The skipped test was
-  the opt-in real-model test.
-- Real BGE/Qdrant smoke test: 1 passed, 8 deselected.
-- Separate-process CLI verification: all five checks passed:
-  indexing, filename/page provenance, duplicate prevention,
-  obsolete-version removal, and updated-content retrieval
-  after restart.
+Verification on 30 September 2026: the original cloud proxy blocked installation. The user later verified `02a8bf0` on macOS/Python 3.12.14: 19 default tests passed (2 opt-in tests skipped), the real BGE/Qdrant test passed, and a live acceptance run passed all five cases. Initial API quota errors were resolved. An earlier funded run passed 4/5 with an undisclosed first-case error; its cause remains unknown.
 
-Deprecation warnings were present but did not fail the tests.
-The earlier cloud package-proxy restriction prevented testing
-there; verification was subsequently completed locally.
-
-Answer generation, validated citations, abstention, and
-research synthesis remain Phase 2 work.
-
-
-Reliability boundary: PDF text-layer extraction is supported. Image-only pages are reported for OCR rather than silently accepted. Multi-file indexing can be partial and the command returns a non-zero status whenever any file fails. This pilot assumes a single process accesses the local Qdrant path at a time.
-
-## Phase 2 — cited research answers and abstention
-
-Add grounded response generation, per-claim filename/page citations, citation validation, evaluation datasets, and explicit abstention when retrieved evidence is insufficient. Replace the deliberately unimplemented evaluator methods.
+Post-review changes tighten schema/type checks, handle refusals and incomplete responses, preserve JSON operational errors, expose safe provider codes and per-case diagnostics, and load `.env` in live acceptance. The user verified review-fix commit `3990573` locally on macOS/Python 3.12.14 on 30 September 2026: **44 default tests passed, 2 skipped**; the live Phase 2 test passed (**1 passed, 45 deselected**, 19.04 seconds), confirming all five acceptance cases. Phase 2 is PASS for this defined synthetic scope; reliability on arbitrary research collections remains to be evaluated.
 
 ## Phase 3 — conversation history and unresolved questions
 
-Add scoped conversation state, follow-up question resolution, and a durable workflow for recording and revisiting unresolved research questions.
+Add scoped conversation state, follow-up resolution, Slack delivery, and durable handling of unresolved questions.
 
 ## Phase 4 — API, approved Drive folder, and chosen interface
 
-Add an authenticated API, ingestion from one explicitly approved Drive folder, and the stakeholder-selected interface. Preserve source authorization and provenance end to end.
+Add an authenticated API, ingestion from one explicitly approved Drive folder, and the stakeholder-selected interface while preserving source authorization and provenance.
 
 ## Phase 5 — deployment, acceptance, and handover
 
-Package and deploy the selected components, add observability and backups, run acceptance tests against approved documents, document operations, and complete stakeholder handover.
+Package and deploy selected components, add observability/backups, run stakeholder acceptance against approved documents, document operations, and hand over.
+
+
+Review-fix verification (30 September 2026, Python 3.12 in the review environment): `python -m pytest -q` — **44 passed, 2 skipped**, using installed pinned dependencies and no SDK stub. The two opt-in tests were not run in the review environment; revised-branch live acceptance was subsequently completed successfully on the user's Mac. `python -m compileall -q src tests` also passed.

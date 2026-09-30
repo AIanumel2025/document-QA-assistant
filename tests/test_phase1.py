@@ -9,7 +9,6 @@ import pytest
 
 from src.config import Settings
 from src.embed import QUERY_INSTRUCTION, chunk_page
-from src.evaluate import RAGEvaluator
 from src.index import PersistentIndex
 from src.ingest import PageRecord, parse_pdf
 from src.retrieve import PolicyRetriever
@@ -186,11 +185,3 @@ def test_incompatible_manifest_is_clear(settings):
     incompatible = replace(settings, chunk_size=settings.chunk_size + 1)
     with pytest.raises(RuntimeError, match="incompatible"):
         PersistentIndex(incompatible, FakeEmbedder())
-
-
-def test_unimplemented_evaluation_never_reports_success():
-    evaluator = RAGEvaluator()
-    with pytest.raises(NotImplementedError):
-        evaluator.evaluate_faithfulness("query", "context", "answer")
-    with pytest.raises(NotImplementedError):
-        evaluator.evaluate_answer_relevance("query", "answer")

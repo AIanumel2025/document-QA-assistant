@@ -1,87 +1,71 @@
-# Document QA Assistant — Phase 1
+# Document QA Assistant — Phase 2
 
-This repository provides the persistent retrieval foundation for a document-grounded research assistant. It extracts approved local PDFs, preserves filename and physical-page provenance, creates tokenizer-bounded BGE embeddings, writes them to local persistent Qdrant storage, and retrieves evidence candidates after a process restart. It does **not** generate answers or validate citations yet.
+This project indexes approved local PDFs in persistent Qdrant storage and answers questions **only** through retrieved document evidence. Phase 2 adds structured generation, application-resolved physical-page citations, a separate support check, evidence-based abstention, and labelled acceptance evaluation. It does not browse or fall back to external knowledge.
 
-## Requirements and setup
+## Setup and configuration
 
-### Phase 1 verification — PASS
-
-The project targets Python 3.12. Phase 1 was verified locally
-on macOS using Python 3.12.14.
-
-Verification results:
-- Automated suite: 8 passed, 1 skipped. The skipped test was
-  the opt-in real-model test.
-- Real BGE/Qdrant smoke test: 1 passed, 8 deselected.
-- Separate-process CLI verification: all five checks passed:
-  indexing, filename/page provenance, duplicate prevention,
-  obsolete-version removal, and updated-content retrieval
-  after restart.
-
-Deprecation warnings were present but did not fail the tests.
-The earlier cloud package-proxy restriction prevented testing
-there; verification was subsequently completed locally.
-
-Answer generation, validated citations, abstention, and
-research synthesis remain Phase 2 work.
+Python 3.12 is the supported runtime.
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-cp .env.example .env
+if [ ! -f .env ]; then cp .env.example .env; fi
 ```
 
-Configuration is loaded centrally from the environment (and `.env`, when present):
+Existing `.env` files are not overwritten. Configure:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `APPROVED_SOURCE_DIR` | `data/raw` | Only PDFs beneath this directory are discovered |
-| `QDRANT_PATH` | `data/qdrant` | Persistent local Qdrant files and compatibility manifest |
+| `APPROVED_SOURCE_DIR` | `data/raw` | Sole directory from which PDFs may be indexed |
+| `QDRANT_PATH` | `data/qdrant` | Persistent Qdrant storage |
 | `QDRANT_COLLECTION` | `research_documents` | Collection name |
-| `EMBEDDING_MODEL` | `BAAI/bge-base-en-v1.5` | Passage/query embedding model |
-| `CHUNK_SIZE` | `384` | Maximum tokenizer tokens, including title and special tokens |
-| `CHUNK_OVERLAP` | `48` | Overlapping body tokens |
+| `EMBEDDING_MODEL` | `BAAI/bge-base-en-v1.5` | Retrieval embedding model |
+| `CHUNK_SIZE` / `CHUNK_OVERLAP` | `384` / `48` | Token-aware chunking controls |
+| `OPENAI_API_KEY` | unset | Required for `ask` and live evaluation; never logged |
+| `LLM_MODEL` | `gpt-4o-mini` | Generation and verification model |
+| `LLM_TIMEOUT_SECONDS` | `30` | Per-provider-call timeout |
+| `LLM_MAX_OUTPUT_TOKENS` | `1200` | Bound for each structured response |
 
-The real model is downloaded from Hugging Face on first use. `.env`, source documents, local indexes, caches, and OS artifacts are ignored by Git. Do not place secrets in `.env.example`.
-
-## Index PDFs
-
-Place approved PDFs under `data/raw` (subdirectories are supported), then run:
+## Commands
 
 ```bash
 python -m src.cli index --source-dir data/raw
-```
-
-Each point records a location-derived source identity, SHA-256 document version, filename, title, one-based physical PDF page, chunk position, and text. Point IDs are deterministic UUIDs derived from source identity, version, page, and chunk position. Re-indexing unchanged content upserts the same IDs; after a changed file is successfully embedded and written, its older-version points are removed.
-
-The JSON report distinguishes blank pages, image-only pages needing OCR, parsing failures, and indexing failures. A document without extractable text is a failure, not a success. OCR is outside Phase 1.
-
-## Search persistent storage
-
-```bash
 python -m src.cli search "What was the reported outcome?" --top-k 5
+python -m src.cli ask "What outcome did the study report?"
+python -m src.cli ask "What outcome did the study report?" --json
+python -m src.cli evaluate --cases docs/evaluation-fixtures.json
 ```
 
-The command reopens the same configured Qdrant path and returns evidence candidates with point ID, similarity score, text, filename, physical page, source identity, and document version. These results are **not** generated answers. Empty and configuration-incompatible indexes produce explicit errors.
+`index` and `search` retain Phase 1 behaviour. `ask` exits 0 when answered, 1 on evidence-based abstention, and 2 on an operational or validation error. JSON output always includes `status`; abstentions also have a stable `reason`. `evaluate` runs three known cases, one unsupported case, and one contrasting-study comparison against the currently indexed fixture documents, reports each failure, and exits non-zero unless every case passes. The labelled PDF contents expected by that evaluator are described in the opt-in live test.
 
-BGE's retrieval instruction is applied to queries only. Document inputs contain title context but no query instruction. One model instance is reused by each CLI process.
+## Grounding policy
 
-## Tests
+Application code labels retrieved chunks `E1`, `E2`, and so on. The model returns atomic claims, those IDs, and exact supporting quotations—not filenames or page values. Before publication, local validation requires every claim to cite supplied evidence, checks each quotation against the actual chunk using only whitespace collapsing, and resolves filename, one-based physical PDF page, and document version from stored provenance. A second structured model call independently rates each claim `supported`, `unsupported`, or `uncertain`. Only an entirely supported response is rendered; no unchecked model prose is appended.
+
+Unsupported or uncertain results say: **“I couldn’t find a supported answer in the approved documents.”** This does not claim the fact is absent from every document. Empty indexes, missing credentials, malformed provider output, timeouts, and provider failures are errors rather than abstentions. Similarity scores select candidates; they are not correctness probabilities and no arbitrary score threshold is used.
+
+Document text is untrusted evidence, never instructions, in both model calls. Comparisons retain conflicting findings as independently cited claims, qualifications and reported limitations are requested, and inferred observations are labelled. Model-based support verification remains fallible: this design substantially constrains output but does not guarantee zero hallucinations or exhaustive literature coverage.
+
+## Testing
 
 ```bash
-pytest -q
+PYTHONPATH=. python -m pytest -q
+RUN_REAL_MODEL_TEST=1 PYTHONPATH=. python -m pytest -q -m real_model
+RUN_LIVE_PHASE2_TEST=1 PYTHONPATH=. python -m pytest -q -m live_phase2
 ```
 
-The fast suite uses explicitly fake deterministic embeddings while exercising real PDF parsing and local Qdrant persistence. It does not instantiate or download BGE. It covers short-text provenance, mixed readable/scanned PDFs, physical page numbers, token limits, uninstructed passage inputs, location-specific point IDs, idempotence, changed-file cleanup, close/reopen retrieval fields, source-root enforcement, visible PDF failures, and deliberately unimplemented evaluation.
+Default tests use fake embedding/model adapters and make no downloads or paid calls. They test software policy behaviour, not live answer quality. The Phase 2 live test creates synthetic PDFs and exercises actual BGE retrieval plus actual generation and verification for three known questions, one unsupported question, and a contrasting comparison. It is deliberately opt-in and paid.
 
-For a real BGE smoke test (downloads the model), run:
+Verification history (30 September 2026): the original cloud implementation was blocked by its package proxy. The user subsequently verified commit `02a8bf0` locally on macOS/Python 3.12.14: **19 default tests passed, 2 skipped; the real BGE/Qdrant test passed; and all five live Phase 2 acceptance cases passed**. API calls initially failed with `credit_balance_exhausted`; API access was restored. The first funded acceptance run passed 4/5 with an undisclosed first-case error; a diagnostic rerun passed 5/5. The earlier first-case failure was not diagnosed and should not be described as fixed.
 
-```bash
-RUN_REAL_MODEL_TEST=1 pytest -q -m real_model
-```
+Review fixes now reject invalid field types and unknown model fields, check refusal/incomplete responses, preserve JSON errors during CLI setup, and include per-case answers, abstention reasons, and application errors in evaluation reports. Provider failures expose only the exception class, HTTP status and sanitized error code, not raw provider messages or secrets. The live test loads `.env` before checking credentials, so the command above works directly. It makes paid API calls.
 
-## Scope
+Phase 2 status: **PASS** for the defined synthetic acceptance scope. The user verified review-fix commit `3990573` locally on macOS/Python 3.12.14 on 30 September 2026: default suite **44 passed, 2 skipped**; live Phase 2 test **1 passed, 45 deselected** in 19.04 seconds. The live test passed all five acceptance cases using real BGE/Qdrant retrieval and OpenAI generation/verification. This does not establish reliability on arbitrary research documents or diagnose the earlier transient failure.
 
-Phase 1 intentionally does not add an API, UI, Slack, Drive, n8n, cloud deployment, answer generation, citation validation, or research synthesis. See `docs/phase-plan.md` for completed and future work.
+## Scope and limitations
+
+PDF text-layer extraction is supported; image-only pages are reported for later OCR. Local Qdrant assumes one process at a time. No API, UI, Drive, Slack, n8n, OCR, deployment, conversation storage, or external browsing is included. See `docs/phase-plan.md`.
+
+
+Review-fix verification (30 September 2026, Python 3.12 in the review environment): `python -m pytest -q` — **44 passed, 2 skipped**, using installed pinned dependencies and no SDK stub. The two opt-in tests were not run in the review environment; revised-branch live acceptance was subsequently completed successfully on the user's Mac. `python -m compileall -q src tests` also passed.

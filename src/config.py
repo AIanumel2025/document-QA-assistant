@@ -15,6 +15,10 @@ class Settings:
     embedding_model: str
     chunk_size: int
     chunk_overlap: int
+    openai_api_key: str = ""
+    llm_model: str = "gpt-4o-mini"
+    llm_timeout: float = 30.0
+    llm_max_output_tokens: int = 1200
 
     def validate(self) -> "Settings":
         if self.chunk_size < 8:
@@ -23,6 +27,12 @@ class Settings:
             raise ValueError("CHUNK_OVERLAP must be non-negative and smaller than CHUNK_SIZE")
         if not self.collection_name.strip():
             raise ValueError("QDRANT_COLLECTION must not be empty")
+        if not self.llm_model.strip():
+            raise ValueError("LLM_MODEL must not be empty")
+        if self.llm_timeout <= 0:
+            raise ValueError("LLM_TIMEOUT_SECONDS must be positive")
+        if self.llm_max_output_tokens < 1:
+            raise ValueError("LLM_MAX_OUTPUT_TOKENS must be positive")
         return self
 
 
@@ -36,4 +46,8 @@ def get_settings(env_file: Path | None = None) -> Settings:
         embedding_model=os.getenv("EMBEDDING_MODEL", "BAAI/bge-base-en-v1.5"),
         chunk_size=int(os.getenv("CHUNK_SIZE", "384")),
         chunk_overlap=int(os.getenv("CHUNK_OVERLAP", "48")),
+        openai_api_key=os.getenv("OPENAI_API_KEY", ""),
+        llm_model=os.getenv("LLM_MODEL", "gpt-4o-mini"),
+        llm_timeout=float(os.getenv("LLM_TIMEOUT_SECONDS", "30")),
+        llm_max_output_tokens=int(os.getenv("LLM_MAX_OUTPUT_TOKENS", "1200")),
     ).validate()
