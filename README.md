@@ -1,11 +1,11 @@
-# Document QA Assistant — Phase 5 (PARTIAL)
+# Document QA Assistant — Phase 5 (local pilot acceptance PASS)
 
 This project indexes approved PDFs in persistent Qdrant storage and answers questions **only** through retrieved document evidence. Phase 4 adds a bearer-authenticated single-owner API, ingestion from exactly one server-approved Google Drive folder, and a compact browser interface. It does not browse or fall back to external knowledge. This is not authenticated multi-user isolation.
 
 
-## Phase 5 local Docker deployment (packaging complete; acceptance PARTIAL)
+## Phase 5 local Docker deployment (local pilot acceptance PASS)
 
-This is a **local, single-owner** package, not a public deployment. Docker build/start, restart persistence, backup/restore, and real API/Drive acceptance have not yet been verified in this environment, so Phase 5 remains **PARTIAL**. It does not add TLS, hosting, multi-user authorization, or a new model provider.
+This is a **local, single-owner** package, not a public deployment. Local build/start, recreation persistence, backup/restore, and real answer/abstention checks have now been exercised on the user's Mac, as recorded below. Earlier environment-only NOT RUN results remain historical evidence. It does not add TLS, hosting, multi-user authorization, or a new model provider.
 
 ### Configure and start
 
@@ -248,3 +248,17 @@ The earlier Phase 4 replacement limitation is addressed by the Phase 5 coordinat
 ### Phase 5 review fixes — acceptance still PARTIAL
 
 Review fixes preserve existing `.env` settings, use portable Docker build directory creation, document restore ownership, preserve sanitized `recovery_required` outcomes, and prevent post-publication housekeeping failures from rolling back only the index. Tests cover PDF/manifest publication failures, post-commit cleanup failure, and failed filesystem/index rollback. In the review environment, focused Drive/recovery tests passed (13 passed), the available regression suite passed (71 passed, 6 skipped), and compilation passed. FastAPI was unavailable in that environment, so its module and opt-in integrations were skipped. Docker build/start, real API/Drive acceptance, recreation persistence, and backup/restore remain NOT RUN for Phase 5. These results do not constitute complete dependency-enabled or Docker acceptance.
+
+### Local Phase 5 acceptance — PASS for the exercised single-owner scope
+
+On 30 September 2026, the user verified review-fix revision `8e9fa0b` on an Apple Silicon Mac (macOS 26.6.2, Python 3.12.14, Docker Engine 29.6.1, Compose 5.3.0).
+
+- Default regression: **74 passed, 5 opt-in skips**, 5.28 seconds; working tree clean.
+- `docker compose config --quiet` succeeded; image build completed successfully in approximately 433 seconds.
+- Compose startup reached healthy and `/health` returned `{"status":"ok","storage":"ready"}`.
+- The container ingested the genuine approved Drive research PDF. Browser checks returned the user-verified 10%–20% GDP fact with physical PDF page 1 citation and abstained on the unsupported Ghana road-material question.
+- After container removal/recreation, the user confirmed retained conversation history, the unresolved question, and a fresh cited answer without re-ingestion.
+- With the service stopped, a whole-state archive of SQLite, Qdrant, Drive PDFs/metadata, and approved PDFs was created and its archive listing checked. Restore moved current state into a retained fallback directory and extracted the archive; the restored container reached healthy. The user reported the restore successful. Archive listing checks alone do not prove recoverability; the subsequent restore/start and API answer provide additional evidence.
+- The authenticated live API test against the restored Docker service passed: **1 passed, 78 deselected**, 8.10 seconds.
+
+This completes the exercised **local Docker pilot acceptance**, not public hosting or production readiness. Multi-PDF live acceptance was explicitly deferred by the user. The five default-suite skips are NOT RUN in this run, not additional passes. The standalone live Drive marker was not rerun for Phase 5; actual container Drive ingestion was exercised through the browser. Recovery behavior was verified with deterministic failure injection, not a live disk failure or crash. Cross-filesystem crash consistency and failed rollback still require operator recovery. The archive and fallback contain private document/conversation data and stay outside Git. Credentials remain separate from data backups.
