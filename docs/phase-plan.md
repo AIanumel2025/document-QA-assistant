@@ -4,7 +4,7 @@
 
 Phase 1 preserves approved-directory discovery, physical-page provenance, versioned deterministic point IDs, token-aware BGE embeddings, persistent Qdrant retrieval, idempotence, obsolete-version cleanup, and visible parsing/OCR diagnostics. It was verified on macOS/Python 3.12.14: 8 automated tests passed, the opt-in BGE/Qdrant test passed, and separate-process indexing/retrieval checks passed.
 
-## Phase 2 — cited research answers and abstention — PARTIAL (live verification pending)
+## Phase 2 — cited research answers and abstention — PASS
 
 Implemented:
 
@@ -20,7 +20,7 @@ The model support check is fallible and is not a zero-hallucination guarantee. R
 
 Verification on 30 September 2026: the original cloud proxy blocked installation. The user later verified `02a8bf0` on macOS/Python 3.12.14: 19 default tests passed (2 opt-in tests skipped), the real BGE/Qdrant test passed, and a live acceptance run passed all five cases. Initial API quota errors were resolved. An earlier funded run passed 4/5 with an undisclosed first-case error; its cause remains unknown.
 
-Post-review changes tighten schema/type checks, handle refusals and incomplete responses, preserve JSON operational errors, expose safe provider codes and per-case diagnostics, and load `.env` in live acceptance. Revised-branch local/live verification is pending; Phase 2 remains PARTIAL until it is completed.
+Post-review changes tighten schema/type checks, handle refusals and incomplete responses, preserve JSON operational errors, expose safe provider codes and per-case diagnostics, and load `.env` in live acceptance. The user verified review-fix commit `3990573` locally on macOS/Python 3.12.14 on 30 September 2026: **44 default tests passed, 2 skipped**; the live Phase 2 test passed (**1 passed, 45 deselected**, 19.04 seconds), confirming all five acceptance cases. Phase 2 is PASS for this defined synthetic scope; reliability on arbitrary research collections remains to be evaluated.
 
 ## Phase 3 — conversation history and unresolved questions
 
@@ -35,4 +35,4 @@ Add an authenticated API, ingestion from one explicitly approved Drive folder, a
 Package and deploy selected components, add observability/backups, run stakeholder acceptance against approved documents, document operations, and hand over.
 
 
-Review-fix verification (30 September 2026, Python 3.12 in the review environment): `python -m pytest -q` — **44 passed, 2 skipped**, using installed pinned dependencies and no SDK stub. The two opt-in tests were not run here; the revised branch still needs local live acceptance. `python -m compileall -q src tests` also passed.
+Review-fix verification (30 September 2026, Python 3.12 in the review environment): `python -m pytest -q` — **44 passed, 2 skipped**, using installed pinned dependencies and no SDK stub. The two opt-in tests were not run in the review environment; revised-branch live acceptance was subsequently completed successfully on the user's Mac. `python -m compileall -q src tests` also passed.
