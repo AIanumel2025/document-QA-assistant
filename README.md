@@ -6,6 +6,9 @@ Ask questions in plain language about an approved PDF collection. The assistant 
 
 Built and verified as a **local, single-owner pilot**, it includes a browser interface, authenticated API, Google Drive ingestion, persistent conversations, and Docker packaging.
 
+## Demo
+▶️ [Watch the walkthrough on Loom](https://www.loom.com/share/82dfae4ba484436c9b1ee17b31dd88e8)
+
 ## Business value
 
 Help people spend less time finding information and more time using it:
